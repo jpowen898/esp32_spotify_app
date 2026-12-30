@@ -17,6 +17,7 @@
 #include <mutex>
 #include <vector>
 #include <SpotifyQueueItem.hpp>
+#include <SpotifyThumbnails.hpp>
 #include <atomic>
 
 using json = nlohmann::json;
@@ -326,6 +327,11 @@ public:
     bool queueSong(int row);
 
     /**
+     * @brief Note which song rows are on screen, so their thumbnails get loaded. Any task.
+     */
+    void setVisibleSongs(int first, int last);
+
+    /**
      * @brief Print the playlist rows in screen order, or the loaded songs of the open playlist
      */
     void printPlaylists();
@@ -547,6 +553,9 @@ private:
     int                       m_songsNextOffset = 0; ///< API offset of the next page
     bool                      m_songsMore       = false;
     std::atomic<uint32_t>     m_songsGeneration{0}; ///< Bumped each time a playlist is opened
+    SpotifyThumbnails         m_thumbnails;
+    std::atomic<bool>         m_thumbnailsWake{false}; ///< A ShowThumbnails action is queued
+    bool                      m_thumbnailsPending = false;
 
     void fetchPlaylistsPage(int offset, uint32_t generation, bool verbose);
     void fetchRecentContexts();
@@ -745,6 +754,7 @@ private:
         GetQueue,               ///< Get current playback queue
         GetPlaylists,           ///< Get user's playlists
         GetPlaylist,            ///< Get a page of songs of the open playlist
+        ShowThumbnails,         ///< Load the thumbnails of the song rows on screen
         ApiGet,                 ///< GET a Web API path and log the reply (console)
         GetUserInfo,            ///< Get user information
         AddToQueue,             ///< Add a track to the playback queue
@@ -822,6 +832,8 @@ private:
                     return "GetPlaylists";
                 case SpotifyActionType::GetPlaylist:
                     return "GetPlaylist";
+                case SpotifyActionType::ShowThumbnails:
+                    return "ShowThumbnails";
                 case SpotifyActionType::ApiGet:
                     return "ApiGet";
                 case SpotifyActionType::GetUserInfo:

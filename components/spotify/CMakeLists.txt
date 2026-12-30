@@ -5,6 +5,8 @@ idf_component_register(
         "SpotifyLinkServer.cpp"
         "Spotify.cpp"
         "SpotifyQueueItem.cpp"
+        "SpotifyThumbnails.cpp"
+        "JpegPsram.c"
     INCLUDE_DIRS
         "."
     REQUIRES
@@ -20,3 +22,8 @@ idf_component_register(
         esp_new_jpeg
         libpng
 )
+
+# Route esp_new_jpeg's internal-RAM-first buffers through JpegPsram.c.
+target_link_libraries(${COMPONENT_LIB} INTERFACE
+    "-Wl,--wrap=jpeg_calloc_inner" "-Wl,--wrap=jpeg_calloc_align_inner"
+    "-Wl,-u,__wrap_jpeg_calloc_inner" "-Wl,-u,__wrap_jpeg_calloc_align_inner")

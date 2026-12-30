@@ -13,7 +13,8 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
 - `components/spotify`: the `Spotify` singleton. One task drains an action queue and makes every
   blocking Web API call; `SpotifyClient` and `HttpClient` do HTTPS and token refresh.
   `SpotifyClient` also holds the linked accounts (four param slots, one active), and
-  `SpotifyLinkServer` is the web server a phone visits to link another one.
+  `SpotifyLinkServer` is the web server a phone visits to link another one. `SpotifyThumbnails`
+  downloads and caches the album thumbnails of the song rows of an open playlist.
 - `components/cast`: Google Cast v2 sender. `CastClient` is the protocol with no ESP dependencies,
   `CastTlsTransport` is its esp-tls socket, `CastVolume` is the task that steps the volume of the
   receiver named by the `volume_ip` param.

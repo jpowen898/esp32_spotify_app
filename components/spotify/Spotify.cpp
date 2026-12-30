@@ -115,6 +115,33 @@ std::string trackArtist(const json& track)
     return show != track.end() ? jsonString(*show, "name") : "";
 }
 
+/// URL of the smallest image of a track's album (or episode) that is at least a thumbnail wide.
+std::string trackThumbnailUrl(const json& track)
+{
+    const json* owner = &track; // an episode has its own images
+    auto        album = track.find("album");
+    if (album != track.end() && album->is_object())
+        owner = &*album;
+    auto images = owner->find("images");
+    if (images == owner->end() || !images->is_array())
+        return "";
+
+    std::string best;
+    int         bestWidth = 0;
+    for (const auto& image : *images)
+    {
+        const std::string url   = jsonString(image, "url");
+        auto              w     = image.is_object() ? image.find("width") : image.end();
+        const int         width = (w != image.end() && w->is_number()) ? w->get<int>() : 0;
+        // Unknown widths count as large; the decoder scales any size down.
+        if (!url.empty() && (best.empty() || (width >= UI_THUMB_SIZE && width < bestWidth)))
+        {
+            best      = url;
+            bestWidth = width > 0 ? width : INT32_MAX;
+        }
+    }
+    return best;
+}
 } // namespace
 
 std::unique_ptr<std::string> Spotify::decodeJpegToRgb565(const std::string& jpeg_data,
@@ -315,7 +342,8 @@ void Spotify::task()
         {
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
-        else if (xQueueReceive(m_actionQueue, &action, pdMS_TO_TICKS(2000)) == pdPASS)
+        else if (xQueueReceive(m_actionQueue, &action,
+                               pdMS_TO_TICKS(m_thumbnailsPending ? 0 : 2000)) == pdPASS)
         {
             esp_log_level_t previous_level = esp_log_level_get(TAG);
             if (action->verbose)
@@ -681,6 +709,13 @@ void Spotify::task()
                 }
                 break;
 
+                case SpotifyActionType::ShowThumbnails:
+                {
+                    m_thumbnailsWake    = false;
+                    m_thumbnailsPending = m_thumbnails.service();
+                }
+                break;
+
                 case SpotifyActionType::ApiGet:
                 {
                     auto resp = m_spotifyClient.get(action->str_param);
@@ -914,8 +949,13 @@ void Spotify::task()
             }
             delete action;
         }
+        else if (m_thumbnailsPending)
+        {
+            m_thumbnailsPending = m_thumbnails.service();
+        }
         else if (m_spotifyClient.hasActiveUser())
         {
+            m_thumbnails.service(); // closes an idle image connection
             // update periodically if no other actions
             updateCurrentlyPlaying();
             updatePlaybackState();
@@ -1503,6 +1543,13 @@ bool Spotify::queueSong(int row)
     addToQueue(m_songs[row].uri);
     return requestQueue();
 }
+void Spotify::setVisibleSongs(int first, int last)
+{
+    if (!m_thumbnails.setWindow(first, last) || m_thumbnailsWake.exchange(true))
+        return;
+    if (!queueAction(new SpotifyAction{SpotifyActionType::ShowThumbnails, false}))
+        m_thumbnailsWake = false;
+}
 bool Spotify::apiGet(const std::string& path)
 {
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::ApiGet, m_verbose};
@@ -1633,6 +1680,7 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
         m_songsNextOffset = 0;
         m_songsMore       = true;
         m_songs.clear();
+        m_thumbnails.clear();
         ui_lvgl_unlock();
     }
     else if (!m_songsMore)
@@ -1666,9 +1714,10 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
         return;
     }
 
-    std::vector<SongInfo> songs;
-    int                   count = 0;
-    auto                  items = resp->find("items");
+    std::vector<SongInfo>    songs;
+    std::vector<std::string> thumbnails;
+    int                      count = 0;
+    auto                     items = resp->find("items");
     if (items != resp->end() && items->is_array())
     {
         for (const auto& item : *items)
@@ -1688,6 +1737,7 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
             ESP_LOGI(TAG, "Playlist Item: %s by %s (URI: %s)", song.name.c_str(),
                      song.artist.c_str(), song.uri.c_str());
             songs.push_back(std::move(song));
+            thumbnails.push_back(trackThumbnailUrl(*track));
         }
     }
     auto       next = resp->find("next");
@@ -1709,7 +1759,10 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
         const bool   last  = end == songs.size();
         const size_t first = m_songs.size();
         for (size_t i = done; i < end; i++)
+        {
+            m_thumbnails.addRow(thumbnails[i]);
             m_songs.push_back(std::move(songs[i]));
+        }
         std::vector<ui_song_row_t> rows;
         for (size_t i = first; i < m_songs.size(); i++)
             rows.push_back({m_songs[i].name.c_str(), m_songs[i].artist.c_str()});
@@ -1753,6 +1806,7 @@ void Spotify::printSongs()
     for (size_t i = 0; i < m_songs.size(); i++)
         printf("%4d  %s - %s\n", static_cast<int>(i + 1), m_songs[i].name.c_str(),
                m_songs[i].artist.c_str());
+    m_thumbnails.printStats();
     ui_lvgl_unlock();
 }
 bool Spotify::requestUserInfo()
@@ -1981,6 +2035,7 @@ void Spotify::loadAccount()
     ui_lvgl_lock(-1);
     m_songsGeneration++;
     m_songs.clear();
+    m_thumbnails.clear();
     m_activePlaylistId.clear();
     ui_songs_clear("");
     ui_lvgl_unlock();
@@ -2038,6 +2093,7 @@ void Spotify::printStatusString()
 void Spotify::setLogLevel(esp_log_level_t level)
 {
     esp_log_level_set(TAG, level);
+    esp_log_level_set("Thumbnails", level);
     m_spotifyClient.setLogLevel(level);
 }
 

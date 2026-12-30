@@ -387,6 +387,11 @@ static void ui_load_more_songs_cb(void)
     sp.loadMoreSongs();
 }
 
+static void ui_visible_songs_cb(int first, int last)
+{
+    sp.setVisibleSongs(first, last);
+}
+
 static void ui_set_volume_cb(int percent)
 {
     volume_from_arc = percent;
@@ -491,6 +496,7 @@ extern "C" void app_main(void)
         .play_song     = ui_play_song_cb,
         .queue_song    = ui_queue_song_cb,
         .load_more     = ui_load_more_songs_cb,
+        .visible_songs = ui_visible_songs_cb,
     };
     ui_playlists_init(&playlist_callbacks);
 
