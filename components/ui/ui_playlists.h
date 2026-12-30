@@ -55,6 +55,9 @@ extern "C"
      */
     void ui_songs_append(const ui_song_row_t* rows, int count, bool more);
 
+    /** Add song rows while a page is still going in: no change to the end of the list. */
+    void ui_songs_add_rows(const ui_song_row_t* rows, int count);
+
     /** Show that the songs could not be loaded, and stop asking for more. */
     void ui_songs_set_failed(void);
 

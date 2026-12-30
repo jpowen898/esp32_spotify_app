@@ -1771,7 +1771,10 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
             m_songsNextOffset = offset + count;
             m_songsMore       = more;
         }
-        ui_songs_append(rows.data(), rows.size(), last ? more : true);
+        if (last)
+            ui_songs_append(rows.data(), rows.size(), more);
+        else
+            ui_songs_add_rows(rows.data(), rows.size());
         if (last && songs.empty() && more)
             loadMoreSongs(); // a page of only removed tracks: the list cannot scroll to ask
         ui_lvgl_unlock();

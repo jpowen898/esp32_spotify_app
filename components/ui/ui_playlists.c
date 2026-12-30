@@ -164,8 +164,8 @@ static void queue_clicked(lv_event_t* e)
         s_callbacks.queue_song((int) (intptr_t) lv_event_get_user_data(e));
 }
 
-/// Report the rows on screen and ask for the next page when the end is near.
-static void check_songs_window(void)
+/// Report the rows on screen, and when ask_more is set ask for the next page if the end is near.
+static void check_songs_window(bool ask_more)
 {
     if (s_song_count == 0)
         return;
@@ -188,7 +188,7 @@ static void check_songs_window(void)
         s_callbacks.visible_songs(first, last);
     }
 
-    if (s_more && !s_more_asked && lv_obj_get_scroll_bottom(container) < LOAD_AHEAD_PX)
+    if (ask_more && s_more && !s_more_asked && lv_obj_get_scroll_bottom(container) < LOAD_AHEAD_PX)
     {
         s_more_asked = true;
         if (s_callbacks.load_more)
@@ -199,7 +199,7 @@ static void check_songs_window(void)
 static void songs_scrolled(lv_event_t* e)
 {
     (void) e;
-    check_songs_window();
+    check_songs_window(true);
 }
 
 static void set_footer(const char* text)
@@ -298,7 +298,7 @@ void ui_songs_clear(const char* title)
     lv_obj_scroll_to_y(ui_Songs_Container, 0, LV_ANIM_OFF);
 }
 
-void ui_songs_append(const ui_song_row_t* rows, int count, bool more)
+void ui_songs_add_rows(const ui_song_row_t* rows, int count)
 {
     for (int i = 0; i < count; i++)
     {
@@ -331,13 +331,18 @@ void ui_songs_append(const ui_song_row_t* rows, int count, bool more)
         lv_obj_add_event_cb(queue, queue_clicked, LV_EVENT_CLICKED, (void*) (intptr_t) index);
     }
     s_song_count += count;
+    lv_obj_move_foreground(s_songs_footer);
+    lv_obj_update_layout(ui_Songs_Container);
+    check_songs_window(false);
+}
+
+void ui_songs_append(const ui_song_row_t* rows, int count, bool more)
+{
     s_more       = more;
     s_more_asked = false;
-
-    lv_obj_move_foreground(s_songs_footer);
-    set_footer(more ? "Loading..." : (s_song_count == 0 ? "No songs" : NULL));
-    lv_obj_update_layout(ui_Songs_Container);
-    check_songs_window();
+    set_footer(more ? "Loading..." : (s_song_count + count == 0 ? "No songs" : NULL));
+    ui_songs_add_rows(rows, count);
+    check_songs_window(true);
 }
 
 void ui_songs_set_failed(void)
