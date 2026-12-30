@@ -46,7 +46,9 @@ typedef struct
     lv_obj_t* thumb;
     lv_obj_t* name;
     lv_obj_t* artist;
-    int       index; // song shown, or -1
+    lv_obj_t* queue;
+    int       index;         // song shown, or -1
+    int       pressed_index; // song shown when the row or its queue button was pressed
 } song_slot_t;
 
 /// Song index i is always shown by slot i % SONG_POOL_ROWS, so scrolling a row rebinds one slot.
@@ -168,10 +170,23 @@ static void playlist_clicked(lv_event_t* e)
     ui_screen_show(ui_PlayList_Screen);
 }
 
+static void slot_pressed(lv_event_t* e)
+{
+    song_slot_t* slot   = lv_event_get_user_data(e);
+    slot->pressed_index = slot->index;
+}
+
+/// Whether a click on slot is for the song it showed when pressed. The knob can scroll a held
+/// row far enough to rebind it, and the release then lands on a song nobody touched.
+static bool slot_click_valid(const song_slot_t* slot)
+{
+    return slot->index >= 0 && slot->index < s_song_count && slot->index == slot->pressed_index;
+}
+
 static void song_clicked(lv_event_t* e)
 {
     const song_slot_t* slot = lv_event_get_user_data(e);
-    if (slot->index >= 0 && slot->index < s_song_count && s_callbacks.play_song)
+    if (slot_click_valid(slot) && s_callbacks.play_song)
         s_callbacks.play_song(slot->index);
 }
 
@@ -199,7 +214,7 @@ static void queue_playlist_clicked(lv_event_t* e)
 static void queue_clicked(lv_event_t* e)
 {
     const song_slot_t* slot = lv_event_get_user_data(e);
-    if (slot->index >= 0 && slot->index < s_song_count && s_callbacks.queue_song)
+    if (slot_click_valid(slot) && s_callbacks.queue_song)
         s_callbacks.queue_song(slot->index);
 }
 
@@ -231,6 +246,11 @@ static void set_thumb_src(lv_obj_t* thumb, const lv_img_dsc_t* img)
 /// Show song index in a slot, or hide the slot when there is no such song.
 static void bind_slot(song_slot_t* slot, int index)
 {
+    // A finger still on the row would otherwise see it pressed with another song in it.
+    if (lv_obj_has_state(slot->row, LV_STATE_PRESSED))
+        lv_indev_reset(NULL, slot->row);
+    if (lv_obj_has_state(slot->queue, LV_STATE_PRESSED))
+        lv_indev_reset(NULL, slot->queue);
     slot->index = index;
     if (index >= s_song_count)
     {
@@ -280,7 +300,9 @@ static void check_songs_window(bool ask_more)
         s_callbacks.visible_songs(first, last);
     }
 
-    if (ask_more && s_more && !s_more_asked && lv_obj_get_scroll_bottom(container) < LOAD_AHEAD_PX)
+    // From row positions rather than object coordinates, which lag until the next layout pass.
+    if (ask_more && s_more && !s_more_asked &&
+        song_row_y(s_song_count) - view_bottom < LOAD_AHEAD_PX)
         s_more_asked = s_callbacks.load_more && s_callbacks.load_more();
 }
 
@@ -319,9 +341,11 @@ static void set_footer(const char* text)
 static void create_song_slot(song_slot_t* slot)
 {
     // Rows are placed by hand at their song's position, outside the container's flex layout.
-    slot->index = -1;
-    slot->row   = create_row(ui_Songs_Container, &s_song_row_style);
+    slot->index         = -1;
+    slot->pressed_index = -1;
+    slot->row           = create_row(ui_Songs_Container, &s_song_row_style);
     lv_obj_add_flag(slot->row, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(slot->row, slot_pressed, LV_EVENT_PRESSED, slot);
     lv_obj_add_event_cb(slot->row, song_clicked, LV_EVENT_CLICKED, slot);
 
     slot->thumb = lv_img_create(slot->row);
@@ -340,11 +364,12 @@ static void create_song_slot(song_slot_t* slot)
     lv_obj_add_style(slot->artist, &s_artist_label_style, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_label_set_long_mode(slot->artist, LV_LABEL_LONG_DOT);
 
-    lv_obj_t* queue = lv_btn_create(slot->row);
-    lv_obj_add_style(queue, &s_queue_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_add_style(queue, &s_queue_pressed_style, LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_clear_flag(queue, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_add_event_cb(queue, queue_clicked, LV_EVENT_CLICKED, slot);
+    slot->queue = lv_btn_create(slot->row);
+    lv_obj_add_style(slot->queue, &s_queue_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_style(slot->queue, &s_queue_pressed_style, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_clear_flag(slot->queue, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(slot->queue, slot_pressed, LV_EVENT_PRESSED, slot);
+    lv_obj_add_event_cb(slot->queue, queue_clicked, LV_EVENT_CLICKED, slot);
 }
 
 void ui_playlists_init(const ui_playlists_callbacks_t* callbacks)
@@ -498,12 +523,21 @@ void ui_songs_set_thumb(int row, const lv_img_dsc_t* img)
         set_thumb_src(slot->thumb, img);
 }
 
-bool ui_songs_tap(int row)
+lv_obj_t* ui_songs_row(int row)
 {
     const song_slot_t* slot = &s_slots[(row < 0 ? 0 : row) % SONG_POOL_ROWS];
     if (row < 0 || row >= s_song_count || slot->index != row)
+        return NULL;
+    return slot->row;
+}
+
+bool ui_songs_tap(int row)
+{
+    lv_obj_t* obj = ui_songs_row(row);
+    if (obj == NULL)
         return false;
-    lv_event_send(slot->row, LV_EVENT_CLICKED, NULL);
+    lv_event_send(obj, LV_EVENT_PRESSED, NULL);
+    lv_event_send(obj, LV_EVENT_CLICKED, NULL);
     return true;
 }
 

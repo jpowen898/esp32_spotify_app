@@ -145,9 +145,58 @@ static void add_songs(int count, bool more)
 static int s_load_more_calls;
 static int s_played = -1;
 
+static int s_queued = -1;
+
 static void note_played(int row)
 {
     s_played = row;
+}
+
+static void note_queued(int row)
+{
+    s_queued = row;
+}
+
+/// Press song row (or its queue button), let the knob scroll it out of view and back to another
+/// song, then release, and check that nothing plays or queues. Returns the number of failures.
+static int check_press_then_scroll(int rows, bool queue_button)
+{
+    const int row = 2;
+    lv_obj_t* obj = ui_songs_row(row);
+    if (obj == NULL)
+    {
+        fprintf(stderr, "%d rows: row %d is not on screen\n", rows, row);
+        return 1;
+    }
+    if (queue_button)
+        obj = lv_obj_get_child(obj, 2);
+    s_played = s_queued = -1;
+    lv_event_send(obj, LV_EVENT_PRESSED, NULL);
+    for (int step = 0; step < 20; step++)
+        lv_obj_scroll_by_bounded(ui_Songs_Container, 0, -50, LV_ANIM_OFF);
+    lv_event_send(obj, LV_EVENT_CLICKED, NULL);
+    for (int step = 0; step < 20; step++)
+        lv_obj_scroll_by_bounded(ui_Songs_Container, 0, 50, LV_ANIM_OFF);
+    if (s_played < 0 && s_queued < 0)
+        return 0;
+    fprintf(stderr, "%d rows: releasing a row pressed as %d played %d, queued %d\n", rows, row,
+            s_played, s_queued);
+    return 1;
+}
+
+/// Open a short playlist right after scrolling far down a long one, and check that the short
+/// list still asks for its next page. Returns the number of failures.
+static int check_short_after_long(void)
+{
+    lv_obj_scroll_by_bounded(ui_Songs_Container, 0, -50 * 500, LV_ANIM_OFF);
+    lv_obj_update_layout(ui_Songs_Container);
+    ui_songs_clear("Short");
+    s_load_more_calls = 0;
+    add_songs(3, true);
+    if (s_load_more_calls == 1)
+        return 0;
+    fprintf(stderr, "3 rows after 1000: load_more called %d times\n", s_load_more_calls);
+    return 1;
 }
 
 /// Tap song row and check that the song it plays is that row. Returns the number of failures.
@@ -238,6 +287,8 @@ static int check_back_to_top(int rows)
     failures += check_title(rows, 0);
     failures += check_title(rows, 5);
     failures += check_tap(rows, 5);
+    failures += check_press_then_scroll(rows, false);
+    failures += check_press_then_scroll(rows, true);
     s_numbered_songs = false;
     return failures;
 }
@@ -305,6 +356,7 @@ int main(int argc, char** argv)
     const ui_playlists_callbacks_t playlist_callbacks = {.load_more     = count_load_more,
                                                          .visible_songs = note_visible_songs,
                                                          .play_song     = note_played,
+                                                         .queue_song    = note_queued,
                                                          .get_song      = sample_song,
                                                          .get_thumb     = sample_thumb};
     ui_playlists_init(&playlist_callbacks);
@@ -388,6 +440,7 @@ int main(int argc, char** argv)
     snapshot(ui_PlayList_Screen, "songs_1000_limited");
     failures += check_back_to_top(1000);
     snapshot(ui_PlayList_Screen, "songs_1000_back_to_top");
+    failures += check_short_after_long();
 
     snapshot(ui_Devices_Screen, "devices_loading");
     const ui_device_row_t rows[] = {

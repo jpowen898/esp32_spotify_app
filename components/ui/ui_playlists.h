@@ -85,6 +85,9 @@ extern "C"
      */
     void ui_songs_set_thumb(int row, const lv_img_dsc_t* img);
 
+    /** The row object showing song row, or NULL when that row is not on screen. For tests. */
+    lv_obj_t* ui_songs_row(int row);
+
     /** Tap song row as a finger would. Returns false when that row is not on screen. */
     bool ui_songs_tap(int row);
 
