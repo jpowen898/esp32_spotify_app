@@ -13,6 +13,9 @@
 #include "esp_random.h"
 #include "ui_devices.h"
 #include "ui_now_playing.h"
+#include "ui_playlists.h"
+#include "esp_timer.h"
+#include <algorithm>
 #include <ui.h>
 #include "esp_jpeg_dec.h"
 #include "png.h"
@@ -57,6 +60,21 @@ const int      TRANSFER_CHECKS          = 4; ///< Playback state polls after a t
 const int      TRANSFER_CHECK_PERIOD_MS = 1000;
 const uint32_t STATUS_HOLD_MS           = 6000; ///< How long a failure stays on the device chip
 const char*    LINK_PROMPT              = "Scan with a phone on this Wi-Fi";
+const char*    LIKED_SONGS_ID           = "spotify:collection:liked";
+const char*    RECENTLY_PLAYED_ID       = "spotify:collection:recently_played";
+const int      PLAYLISTS_PAGE           = 50;   ///< The most me/playlists returns at once
+const int      SONGS_PAGE               = 20;   ///< Songs per page of an open playlist
+const int      PLAY_LIST_MAX            = 50;   ///< Tracks sent when a list has no context
+const int      QUEUE_ALL_MAX            = 20;   ///< Songs the queue button adds
+const size_t   MAX_SONGS                = 5000; ///< Songs an open playlist loads at most
+const int      PAGE_RETRIES             = 3;    ///< Retries of a failed playlist or song page
+const int64_t  RETRY_US                 = 5 * 1000 * 1000;  ///< First wait; it doubles each retry
+const int64_t  RATE_LIMITED_RETRY_US    = 30 * 1000 * 1000; ///< Wait after an HTTP 429
+const int64_t  PLAYLISTS_STALE_US       = 15 * 60 * 1000000LL; ///< Reload older lists on show
+const int      RECENT_TRACKS            = 50;                  ///< The most recently-played returns
+// Only the fields a song row needs: a page of 20 playlist items shrinks from ~70 KB to ~11 KB.
+const char* SONG_FIELDS =
+    "next,items(item(name,uri,artists(name),album(images),show(name),images))";
 
 const char*    TRACK_TAG          = "track"; ///< Log tag for track changes, with their timings
 const uint32_t POLL_PERIOD_MS     = 2000;    ///< Playing track poll period while nothing happens
@@ -153,6 +171,60 @@ Spotify::TrackInfo parseTrack(const json& item)
 bool equalsIgnoreCase(const std::string& a, const std::string& b)
 {
     return strcasecmp(a.c_str(), b.c_str()) == 0;
+}
+
+bool isPlaylistUri(const std::string& uri)
+{
+    return uri.rfind("spotify:playlist:", 0) == 0;
+}
+
+/// The track of a playlist, Liked Songs or recently played item, or nullptr for a removed one.
+const json* itemTrack(const json& item)
+{
+    for (const char* key : {"item", "track"})
+    {
+        auto it = item.is_object() ? item.find(key) : item.end();
+        if (it != item.end() && it->is_object())
+            return &*it;
+    }
+    return nullptr;
+}
+
+std::string trackArtist(const json& track)
+{
+    auto artists = track.find("artists");
+    if (artists != track.end() && artists->is_array() && !artists->empty())
+        return jsonString(artists->front(), "name");
+    auto show = track.find("show"); // podcast episode
+    return show != track.end() ? jsonString(*show, "name") : "";
+}
+
+/// URL of the smallest image of a track's album (or episode) that is at least a thumbnail wide.
+std::string trackThumbnailUrl(const json& track)
+{
+    const json* owner = &track; // an episode has its own images
+    auto        album = track.find("album");
+    if (album != track.end() && album->is_object())
+        owner = &*album;
+    auto images = owner->find("images");
+    if (images == owner->end() || !images->is_array())
+        return "";
+
+    std::string best;
+    int         bestWidth = 0;
+    for (const auto& image : *images)
+    {
+        const std::string url   = jsonString(image, "url");
+        auto              w     = image.is_object() ? image.find("width") : image.end();
+        const int         width = (w != image.end() && w->is_number()) ? w->get<int>() : 0;
+        // Unknown widths count as large; the decoder scales any size down.
+        if (!url.empty() && (best.empty() || (width >= UI_THUMB_SIZE && width < bestWidth)))
+        {
+            best      = url;
+            bestWidth = width > 0 ? width : INT32_MAX;
+        }
+    }
+    return best;
 }
 } // namespace
 
@@ -287,41 +359,6 @@ std::unique_ptr<Spotify::AlbumArt> Spotify::downloadAndDecodeAlbumArt(const std:
     return albumArt;
 }
 
-void Spotify::playlist_play_cb(lv_event_t* e)
-{
-    lv_event_code_t event_code = lv_event_get_code(e);
-
-    if (event_code == LV_EVENT_CLICKED)
-    {
-        Spotify::getInstance().play("0", Spotify::getInstance().m_activePlaylistId);
-        if (Spotify::getInstance().getPlaybackState().shuffle_state)
-            Spotify::getInstance().toggleShuffle();
-    }
-}
-void Spotify::playlist_queue_cb(lv_event_t* e)
-{
-    lv_event_code_t event_code = lv_event_get_code(e);
-
-    if (event_code == LV_EVENT_CLICKED)
-    {
-        for (const auto& item : Spotify::getInstance().m_playlistItems)
-        {
-            Spotify::getInstance().addToQueue(item->song_uri);
-        }
-    }
-}
-void Spotify::playlist_shuffle_cb(lv_event_t* e)
-{
-    lv_event_code_t event_code = lv_event_get_code(e);
-
-    if (event_code == LV_EVENT_CLICKED)
-    {
-        Spotify::getInstance().play("", Spotify::getInstance().m_activePlaylistId);
-        if (!Spotify::getInstance().getPlaybackState().shuffle_state)
-            Spotify::getInstance().toggleShuffle();
-    }
-}
-
 Spotify::Spotify()
 {
     setLogLevel(ESP_LOG_WARN);
@@ -344,13 +381,7 @@ void Spotify::start_task()
 }
 void Spotify::task()
 {
-    m_playlists.push_back(std::make_unique<SpotifyPlaylist>(
-        "Liked Songs", "spotify:collection:liked", "spotify:collection:liked"));
-    m_playlists.push_back(std::make_unique<SpotifyPlaylist>(
-        "Recently Played", "spotify:collection:recently_played", ""));
-    lv_obj_add_event_cb(ui_Play_Playlist_Btn, playlist_play_cb, LV_EVENT_ALL, this);
-    lv_obj_add_event_cb(ui_Queue_Playlist_Btn, playlist_queue_cb, LV_EVENT_ALL, this);
-    lv_obj_add_event_cb(ui_Shuffle_Playlist_Btn, playlist_shuffle_cb, LV_EVENT_ALL, this);
+    showPlaylists();
     SpotifyAction* action;
     while (true)
     {
@@ -359,7 +390,8 @@ void Spotify::task()
             m_spotifyClient.getHttpClient().disconnect(); // the socket will not survive
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
-        else if (xQueueReceive(m_actionQueue, &action, pdMS_TO_TICKS(msUntilPoll())) == pdPASS)
+        else if (xQueueReceive(m_actionQueue, &action,
+                               pdMS_TO_TICKS(m_thumbnailsPending ? 0 : msUntilPoll())) == pdPASS)
         {
             esp_log_level_t previous_level = esp_log_level_get(TAG);
             if (action->verbose)
@@ -379,7 +411,27 @@ void Spotify::task()
                     }
 
                     json body;
-                    if (action->context_uri == DJ_CONTEXT_URI)
+                    if (!action->str_param.empty())
+                    {
+                        // Tracks with no context to play them in, separated by spaces
+                        json   uris  = json::array();
+                        size_t start = 0;
+                        while (start < action->str_param.size())
+                        {
+                            size_t end = action->str_param.find(' ', start);
+                            end        = end == std::string::npos ? action->str_param.size() : end;
+                            uris.push_back(action->str_param.substr(start, end - start));
+                            start = end + 1;
+                        }
+                        body = {{"uris", uris}};
+                    }
+                    else if (action->position >= 0)
+                    {
+                        body = {{"context_uri", action->context_uri},
+                                {"offset", {{"position", action->position}}},
+                                {"position_ms", 0}};
+                    }
+                    else if (action->context_uri == DJ_CONTEXT_URI)
                     {
                         body = {{"context_uri", action->context_uri}};
                     }
@@ -387,6 +439,10 @@ void Spotify::task()
                              m_currentlyPlayingInfo.currentTrack.track_uri == DJ_VOICE_URI)
                     {
                         body = json::object(); // resume the DJ where it is
+                    }
+                    else if (action->song_uri == "*")
+                    {
+                        body = {{"context_uri", action->context_uri}, {"position_ms", 0}};
                     }
                     else if (action->song_uri == "0")
                     {
@@ -412,6 +468,7 @@ void Spotify::task()
                     if (resp && resp->contains("error") == false)
                     {
                         m_playbackState.is_playing = true;
+                        notePlaylistUsed(action->context_uri);
                     }
                 }
                 break;
@@ -626,88 +683,27 @@ void Spotify::task()
 
                 case SpotifyActionType::GetPlaylists:
                 {
-                    auto get_resp = m_spotifyClient.get(
-                        "me/playlists?limit=" + std::to_string(action->int_param2) +
-                        "&offset=" + std::to_string(action->int_param));
-
-                    if (get_resp && get_resp->contains("error") == false)
-                    {
-                        if (get_resp->contains("items") && (*get_resp)["items"].is_array())
-                        {
-                            // erase all but the first two playlists (Liked Songs and Recently Played)
-                            m_playlists.erase(m_playlists.begin() + 2, m_playlists.end());
-                            for (auto& item : (*get_resp)["items"])
-                            {
-                                if (item.contains("name") && item.contains("id"))
-                                {
-                                    std::string name = item["name"].get<std::string>();
-                                    std::string id   = item["id"].get<std::string>();
-                                    std::string uri  = item["uri"].get<std::string>();
-                                    ESP_LOGI(TAG, "Found playlist: %s (ID: %s)", name.c_str(),
-                                             id.c_str());
-                                    m_playlists.push_back(
-                                        std::make_unique<SpotifyPlaylist>(name, id, uri));
-                                }
-                            }
-                        }
-                    }
+                    fetchPlaylistsPage(action->int_param, action->int_param2, action->verbose);
                 }
                 break;
 
                 case SpotifyActionType::GetPlaylist:
                 {
-                    std::string getPlaylistUrl;
+                    fetchSongsPage(action->int_param2);
+                }
+                break;
 
-                    if (action->str_param.find("spotify:collection:liked") != std::string::npos)
-                    {
-                        // Liked Songs
-                        getPlaylistUrl = "me/tracks?limit=" + std::to_string(action->int_param2) +
-                                         "&offset=" + std::to_string(action->int_param);
-                    }
-                    else if (action->str_param.find("spotify:collection:recently_played") !=
-                             std::string::npos)
-                    {
-                        // Recently Played
-                        getPlaylistUrl = "me/player/recently-played?limit=" +
-                                         std::to_string(std::min(action->int_param2, 50));
-                    }
-                    else
-                    {
-                        // Regular playlist
-                        getPlaylistUrl = "playlists/" + action->str_param +
-                                         "/tracks?limit=" + std::to_string(action->int_param2) +
-                                         "&offset=" + std::to_string(action->int_param);
-                    }
+                case SpotifyActionType::ShowThumbnails:
+                {
+                    m_thumbnailsWake    = false;
+                    m_thumbnailsPending = m_thumbnails.service();
+                }
+                break;
 
-                    auto resp = m_spotifyClient.get(getPlaylistUrl);
-                    if (resp && resp->contains("error") == false)
-                    {
-                        if (resp->contains("items") && (*resp)["items"].is_array())
-                        {
-                            for (auto& item : (*resp)["items"])
-                            {
-                                if (item.contains("track"))
-                                {
-                                    auto& track = item["track"];
-                                    if (track.contains("name") && track.contains("artists") &&
-                                        track["artists"].is_array() && !track["artists"].empty() &&
-                                        track.contains("uri"))
-                                    {
-                                        std::string artist_name =
-                                            track["artists"][0]["name"].get<std::string>();
-                                        std::string song_name = track["name"].get<std::string>();
-                                        std::string uri       = track["uri"].get<std::string>();
-                                        ESP_LOGI(TAG, "Playlist Item: %s by %s (URI: %s)",
-                                                 song_name.c_str(), artist_name.c_str(),
-                                                 uri.c_str());
-                                        m_playlistItems.push_back(
-                                            std::make_unique<SpotifyPlaylistItem>(
-                                                song_name, artist_name, uri, m_activePlaylistId));
-                                    }
-                                }
-                            }
-                        }
-                    }
+                case SpotifyActionType::ApiGet:
+                {
+                    auto resp = m_spotifyClient.get(action->str_param);
+                    printf("%s\n", resp ? resp->dump(2).c_str() : "No reply");
                 }
                 break;
 
@@ -743,6 +739,36 @@ void Spotify::task()
                 case SpotifyActionType::RefreshToken:
                     m_spotifyClient.refreshToken();
                     break;
+
+                case SpotifyActionType::QueueSongs:
+                {
+                    // str_param holds track URIs separated by spaces. Each action adds one and
+                    // queues the rest behind whatever the user asked for meanwhile.
+                    const size_t      space = action->str_param.find(' ');
+                    const std::string uri   = action->str_param.substr(0, space);
+                    auto       resp  = m_spotifyClient.post("me/player/queue?uri=" + uri, "", true);
+                    const bool added = m_spotifyClient.lastStatusCode() / 100 == 2 &&
+                                       !(resp && resp->contains("error"));
+                    SpotifyAction* rest = nullptr;
+                    if (!added)
+                    {
+                        ESP_LOGW(TAG, "Could not queue %s (HTTP %d); stopped adding the playlist",
+                                 uri.c_str(), m_spotifyClient.lastStatusCode());
+                    }
+                    else if (space != std::string::npos)
+                    {
+                        rest            = new SpotifyAction{SpotifyActionType::QueueSongs, false};
+                        rest->str_param = action->str_param.substr(space + 1);
+                        if (!queueAction(rest))
+                            rest = nullptr; // queueAction deletes it
+                    }
+                    if (!rest)
+                    {
+                        m_queueingSongs = false;
+                        requestQueue();
+                    }
+                }
+                break;
 
                 case SpotifyActionType::GetDevices:
                 {
@@ -937,9 +963,22 @@ void Spotify::task()
             }
             delete action;
         }
+        else if (m_thumbnailsPending && msUntilPoll() > 0)
+        {
+            m_thumbnailsPending = m_thumbnails.service();
+        }
         else if (m_spotifyClient.hasActiveUser())
         {
-            onPollDue();
+            onPollDue(); // first: it only queues, and the track end must be on time
+            if (!m_thumbnailsPending)
+            {
+                // Closes an idle image connection, and resumes after a pause for a
+                // failed download.
+                m_thumbnailsPending = m_thumbnails.service();
+            }
+            retryFailedPages();
+            if (m_playlistsDeferred)
+                showPlaylists();
         }
         else
         {
@@ -1486,7 +1525,7 @@ bool Spotify::requestQueue()
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetQueue, m_verbose};
     QUEUE_ACTION_AND_RET(action);
 }
-bool Spotify::requestPlaylists(size_t offset, size_t limit)
+bool Spotify::requestPlaylists()
 {
     if (m_userInfo.user_id.empty())
     {
@@ -1494,22 +1533,468 @@ bool Spotify::requestPlaylists(size_t offset, size_t limit)
     }
 
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylists, m_verbose};
-    action->int_param     = offset;
-    action->int_param2    = limit;
+    action->int_param     = 0;
     QUEUE_ACTION_AND_RET(action);
 }
-bool Spotify::requestPlaylist(std::string playlist_id, size_t offset, size_t limit)
+void Spotify::playlistsShown()
 {
+    if (!m_playlistsLoading &&
+        (!m_playlistsComplete || esp_timer_get_time() - m_playlistsLoadedUs > PLAYLISTS_STALE_US))
+        requestPlaylists();
+}
+bool Spotify::openPlaylist(int row)
+{
+    if (row < 0 || row >= static_cast<int>(m_playlists.size()))
+        return false;
     if (m_userInfo.user_id.empty())
     {
         requestUserInfo();
     }
 
+    // Reset here rather than in the Spotify task, so the playlist buttons never act on the songs
+    // of the playlist opened before.
+    const PlaylistInfo& playlist = m_playlists[row];
+    m_activePlaylistId           = playlist.uri;
+    m_openPlaylistId             = playlist.id;
+    m_songs.clear();
+    m_thumbnails.clear();
+    m_songsNextOffset     = 0;
+    m_songsMore           = true;
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylist, m_verbose};
-    action->str_param     = playlist_id;
-    action->int_param     = offset;
-    action->int_param2    = limit;
+    action->int_param2    = ++m_songsGeneration;
     QUEUE_ACTION_AND_RET(action);
+}
+bool Spotify::loadMoreSongs()
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylist, m_verbose};
+    action->int_param2    = m_songsGeneration;
+    QUEUE_ACTION_AND_RET(action);
+}
+bool Spotify::playSong(int row)
+{
+    if (row < 0 || row >= static_cast<int>(m_songs.size()))
+        return false;
+    if (m_activePlaylistId.empty())
+        playSongList(row);
+    else
+        playInOpenPlaylist(m_songs[row]);
+    return requestQueue();
+}
+bool Spotify::playInOpenPlaylist(const SongList::Song& song)
+{
+    if (song.position < 0)
+        return play(song.uri, m_activePlaylistId);
+    // A URI offset would start the first copy of a song the playlist holds twice.
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::Play, m_verbose};
+    action->context_uri   = m_activePlaylistId;
+    action->position      = song.position;
+    QUEUE_ACTION(action);
+    updateCurrentlyPlaying();
+    return updatePlaybackState();
+}
+bool Spotify::playSongList(int row)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::Play, m_verbose};
+    for (size_t i = row; i < m_songs.size() && i < static_cast<size_t>(row + PLAY_LIST_MAX); i++)
+        action->str_param += std::string(action->str_param.empty() ? "" : " ") + m_songs[i].uri;
+    QUEUE_ACTION(action);
+    updateCurrentlyPlaying();
+    return updatePlaybackState();
+}
+bool Spotify::playOpenPlaylist(bool shuffle)
+{
+    if (m_activePlaylistId.empty() && m_songs.empty())
+        return false; // Recently Played has no context to play without its songs
+    if (shuffle != m_playbackState.shuffle_state)
+        toggleShuffle();
+    if (m_activePlaylistId.empty())
+        playSongList(0);
+    else if (shuffle && !m_songs.empty())
+        playInOpenPlaylist(m_songs[esp_random() % m_songs.size()]);
+    else
+        play(shuffle ? "*" : "0", m_activePlaylistId);
+    requestQueue();
+    return true;
+}
+bool Spotify::queueOpenPlaylist()
+{
+    if (m_songs.empty() || m_queueingSongs.exchange(true))
+        return false;
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::QueueSongs, m_verbose};
+    for (size_t i = 0; i < m_songs.size() && i < static_cast<size_t>(QUEUE_ALL_MAX); i++)
+        action->str_param += std::string(action->str_param.empty() ? "" : " ") + m_songs[i].uri;
+    if (queueAction(action))
+        return true;
+    m_queueingSongs = false;
+    return false;
+}
+bool Spotify::queueSong(int row)
+{
+    if (row < 0 || row >= static_cast<int>(m_songs.size()))
+        return false;
+    addToQueue(m_songs[row].uri);
+    return requestQueue();
+}
+bool Spotify::songText(int index, const char** name, const char** artist) const
+{
+    if (index < 0 || index >= static_cast<int>(m_songs.size()))
+        return false;
+    const SongList::Song song = m_songs[index];
+    *name                     = song.name;
+    *artist                   = song.artist;
+    return true;
+}
+const lv_img_dsc_t* Spotify::songThumbnail(int index) const
+{
+    return m_thumbnails.thumbnail(index);
+}
+void Spotify::setVisibleSongs(int first, int last)
+{
+    if (!m_thumbnails.setWindow(first, last) || m_thumbnailsWake.exchange(true))
+        return;
+    if (!queueAction(new SpotifyAction{SpotifyActionType::ShowThumbnails, false}))
+        m_thumbnailsWake = false;
+}
+bool Spotify::apiGet(const std::string& path)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::ApiGet, m_verbose};
+    action->str_param     = path;
+    QUEUE_ACTION_AND_RET(action);
+}
+void Spotify::fetchRecentContexts()
+{
+    std::vector<std::string> recent;
+    if (isPlaylistUri(m_currentlyPlayingInfo.context_uri))
+        recent.push_back(m_currentlyPlayingInfo.context_uri);
+
+    auto resp =
+        m_spotifyClient.get("me/player/recently-played?limit=" + std::to_string(RECENT_TRACKS));
+    const json* items = nullptr;
+    if (resp && resp->is_object() && resp->contains("items") && (*resp)["items"].is_array())
+        items = &(*resp)["items"];
+    if (items)
+    {
+        // Newest first; a track played outside a playlist has a null or album context.
+        for (const auto& item : *items)
+        {
+            auto              context = item.is_object() ? item.find("context") : item.end();
+            const std::string uri     = context != item.end() ? jsonString(*context, "uri") : "";
+            if (isPlaylistUri(uri) && std::find(recent.begin(), recent.end(), uri) == recent.end())
+                recent.push_back(uri);
+        }
+    }
+    else
+    {
+        ESP_LOGW(TAG, "No recently played tracks; playlists keep their last order");
+    }
+    // Playlists used earlier this session stay behind the ones the API still lists.
+    for (const std::string& uri : m_recentContexts)
+    {
+        if (std::find(recent.begin(), recent.end(), uri) == recent.end())
+            recent.push_back(uri);
+    }
+    m_recentContexts = std::move(recent);
+}
+bool Spotify::scheduleRetry(int& retries, int64_t& atUs)
+{
+    if (retries >= PAGE_RETRIES)
+        return false;
+    const int64_t wait =
+        m_spotifyClient.lastStatusCode() == 429 ? RATE_LIMITED_RETRY_US : RETRY_US << retries;
+    retries++;
+    atUs = esp_timer_get_time() + wait;
+    ESP_LOGW(TAG, "Retry %d of %d in %d s", retries, PAGE_RETRIES,
+             static_cast<int>(wait / 1000000));
+    return true;
+}
+void Spotify::retryFailedPages()
+{
+    const int64_t now = esp_timer_get_time();
+    if (m_playlistsRetryOffset >= 0 && now >= m_playlistsRetryAtUs)
+    {
+        const int offset       = m_playlistsRetryOffset;
+        m_playlistsRetryOffset = -1;
+        fetchPlaylistsPage(offset, m_playlistsGeneration, false);
+    }
+    if (m_songsRetryAtUs != 0 && now >= m_songsRetryAtUs)
+    {
+        m_songsRetryAtUs = 0;
+        fetchSongsPage(m_songsRetryGeneration);
+    }
+}
+void Spotify::fetchPlaylistsPage(int offset, uint32_t generation, bool verbose)
+{
+    if (generation == 0)
+    {
+        // A new reload. Its pages build a separate list, so a failed one leaves the rows as they
+        // were instead of dropping every playlist after it.
+        generation             = ++m_playlistsGeneration;
+        m_playlistsLoading     = true;
+        m_playlistsRetries     = 0;
+        m_playlistsRetryOffset = -1;
+        m_loadingPlaylists.clear();
+        fetchRecentContexts();
+    }
+    else if (generation != m_playlistsGeneration)
+    {
+        return; // a newer reload has started
+    }
+
+    auto resp = m_spotifyClient.get("me/playlists?limit=" + std::to_string(PLAYLISTS_PAGE) +
+                                    "&offset=" + std::to_string(offset));
+    if (!resp || !resp->is_object() || resp->contains("error"))
+    {
+        ESP_LOGW(TAG, "Failed to get playlists from offset %d", offset);
+        if (scheduleRetry(m_playlistsRetries, m_playlistsRetryAtUs))
+        {
+            m_playlistsRetryOffset = offset;
+        }
+        else
+        {
+            m_playlistsLoading  = false;
+            m_playlistsComplete = false; // reloaded the next time the Playlists screen opens
+        }
+        return;
+    }
+    m_playlistsRetries = 0;
+
+    int  count = 0;
+    auto items = resp->find("items");
+    if (items != resp->end() && items->is_array())
+    {
+        for (const auto& item : *items)
+        {
+            count++; // null entries still take up an offset
+            PlaylistInfo playlist{jsonString(item, "name"), jsonString(item, "id"),
+                                  jsonString(item, "uri")};
+            if (playlist.id.empty() || playlist.uri.empty())
+                continue;
+            ESP_LOGI(TAG, "Found playlist: %s (ID: %s)", playlist.name.c_str(),
+                     playlist.id.c_str());
+            m_loadingPlaylists.push_back(std::move(playlist));
+        }
+    }
+
+    auto       next = resp->find("next");
+    const bool more = count > 0 && next != resp->end() && next->is_string();
+    if (!more)
+    {
+        m_libraryPlaylists  = std::move(m_loadingPlaylists);
+        m_playlistsLoading  = false;
+        m_playlistsComplete = true;
+        m_playlistsLoadedUs = esp_timer_get_time();
+        showPlaylists();
+    }
+    else if (m_loadingPlaylists.size() >= m_libraryPlaylists.size())
+    {
+        m_libraryPlaylists = m_loadingPlaylists; // the first load shows each page as it arrives
+        showPlaylists();
+    }
+
+    if (more)
+    {
+        SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylists, verbose};
+        action->int_param     = offset + count;
+        action->int_param2    = generation;
+        queueAction(action); // queued behind any user action
+    }
+}
+void Spotify::showPlaylists()
+{
+    std::vector<PlaylistInfo> rows = {{"Liked Songs", LIKED_SONGS_ID, LIKED_SONGS_ID},
+                                      {"Recently Played", RECENTLY_PLAYED_ID, ""}};
+    auto                      rank = [this](const PlaylistInfo& playlist)
+    {
+        return std::find(m_recentContexts.begin(), m_recentContexts.end(), playlist.uri) -
+               m_recentContexts.begin();
+    };
+    std::vector<const PlaylistInfo*> library;
+    for (const auto& playlist : m_libraryPlaylists)
+        library.push_back(&playlist);
+    std::stable_sort(library.begin(), library.end(),
+                     [&](const PlaylistInfo* a, const PlaylistInfo* b)
+                     { return rank(*a) < rank(*b); });
+    for (const PlaylistInfo* playlist : library)
+        rows.push_back(*playlist);
+
+    ui_lvgl_lock(-1);
+    // Rows that move while the list is on screen would open another playlist than the one
+    // pressed, so changes wait for it to close, unless they only add rows at the end.
+    bool moves = rows.size() < m_playlists.size();
+    for (size_t i = 0; !moves && i < m_playlists.size(); i++)
+        moves = rows[i].id != m_playlists[i].id;
+    m_playlistsDeferred = moves && lv_scr_act() == ui_Playlists_Screen;
+    if (m_playlistsDeferred)
+    {
+        ui_lvgl_unlock();
+        return;
+    }
+    m_playlists = std::move(rows);
+    std::vector<const char*> names;
+    for (const auto& playlist : m_playlists)
+        names.push_back(playlist.name.empty() ? "Untitled" : playlist.name.c_str());
+    ui_playlists_set_rows(names.data(), names.size());
+    ui_lvgl_unlock();
+}
+void Spotify::notePlaylistUsed(const std::string& context_uri)
+{
+    if (!isPlaylistUri(context_uri) ||
+        (!m_recentContexts.empty() && m_recentContexts.front() == context_uri))
+        return;
+    m_recentContexts.erase(
+        std::remove(m_recentContexts.begin(), m_recentContexts.end(), context_uri),
+        m_recentContexts.end());
+    m_recentContexts.insert(m_recentContexts.begin(), context_uri);
+    showPlaylists();
+}
+void Spotify::fetchSongsPage(uint32_t generation)
+{
+    // openPlaylist() resets this state from the UI task, so read it under the lock.
+    ui_lvgl_lock(-1);
+    const bool        current = generation == m_songsGeneration && m_songsMore;
+    const std::string id      = m_openPlaylistId;
+    const int         offset  = m_songsNextOffset;
+    const size_t      loaded  = m_songs.size();
+    ui_lvgl_unlock();
+    if (!current)
+        return; // another playlist was opened since, or every page is in
+    if (m_songsRetryGeneration != generation)
+    {
+        m_songsRetryGeneration = generation;
+        m_songsRetries         = 0;
+        m_songsRetryAtUs       = 0;
+    }
+
+    const std::string page =
+        "limit=" + std::to_string(SONGS_PAGE) + "&offset=" + std::to_string(offset);
+    std::string path;
+    if (id == LIKED_SONGS_ID)
+        path = "me/tracks?market=from_token&" + page; // a market drops available_markets
+    else if (id == RECENTLY_PLAYED_ID)
+        path = "me/player/recently-played?limit=" + std::to_string(RECENT_TRACKS);
+    else
+        path = "playlists/" + id + "/items?" + page + "&fields=" + SONG_FIELDS;
+
+    const bool inPlaylist = id != LIKED_SONGS_ID && id != RECENTLY_PLAYED_ID;
+
+    auto resp = m_spotifyClient.get(path);
+    if (!resp || !resp->is_object() || resp->contains("error"))
+    {
+        ESP_LOGW(TAG, "Failed to get the songs of %s from offset %d", id.c_str(), offset);
+        const bool retry = scheduleRetry(m_songsRetries, m_songsRetryAtUs);
+        ui_lvgl_lock(-1);
+        if (!retry && generation == m_songsGeneration)
+            ui_songs_set_failed(); // the list keeps "Loading..." while retries remain
+        ui_lvgl_unlock();
+        return;
+    }
+    m_songsRetries = 0;
+
+    std::vector<SongInfo>    songs;
+    std::vector<std::string> thumbnails;
+    int                      count = 0;
+    auto                     items = resp->find("items");
+    if (items != resp->end() && items->is_array())
+    {
+        for (const auto& item : *items)
+        {
+            count++; // removed tracks still take up an offset
+            const json* track = itemTrack(item);
+            if (!track)
+                continue;
+            SongInfo song{jsonString(*track, "name"), trackArtist(*track),
+                          jsonString(*track, "uri"), inPlaylist ? offset + count - 1 : -1};
+            // market=from_token can swap in a playable copy; the context lists the original.
+            auto linked = track->find("linked_from");
+            if (linked != track->end() && !jsonString(*linked, "uri").empty())
+                song.uri = jsonString(*linked, "uri");
+            if (song.name.empty() || song.uri.empty())
+                continue;
+            ESP_LOGI(TAG, "Playlist Item: %s by %s (URI: %s)", song.name.c_str(),
+                     song.artist.c_str(), song.uri.c_str());
+            songs.push_back(std::move(song));
+            thumbnails.push_back(trackThumbnailUrl(*track));
+        }
+    }
+    auto next = resp->find("next");
+    bool more = id != RECENTLY_PLAYED_ID && count > 0 && next != resp->end() && next->is_string();
+    const bool limited =
+        loaded + songs.size() >= MAX_SONGS && (more || loaded + songs.size() > MAX_SONGS);
+    if (limited)
+    {
+        songs.resize(MAX_SONGS - std::min(MAX_SONGS, loaded));
+        thumbnails.resize(songs.size());
+        more = false;
+    }
+
+    // Only the rows on screen exist, so a whole page goes in under one hold of the lock.
+    ui_lvgl_lock(-1);
+    const int64_t start = esp_timer_get_time();
+    // A second request for the same page, such as a retry racing a tap, adds nothing.
+    if (generation != m_songsGeneration || m_songsNextOffset != offset)
+    {
+        ui_lvgl_unlock();
+        return;
+    }
+    size_t added = 0;
+    for (; added < songs.size(); added++)
+    {
+        const SongInfo& song = songs[added];
+        if (!m_songs.add(song.name, song.artist, song.uri, song.position))
+            break;
+        if (!m_thumbnails.addRow(thumbnails[added]))
+        {
+            m_songs.removeLast();
+            break;
+        }
+    }
+    const bool full = added < songs.size();
+    if (full)
+        ESP_LOGW(TAG, "No PSRAM for more songs; the list stops at %d",
+                 static_cast<int>(m_songs.size()));
+    m_songsNextOffset = offset + count;
+    m_songsMore       = more && !full;
+    ui_songs_append(added, m_songsMore);
+    if (limited || full)
+        ui_songs_set_limited(m_songs.size());
+    const int     total  = m_songs.size();
+    const int64_t heldUs = esp_timer_get_time() - start;
+    ui_lvgl_unlock();
+    ESP_LOGI(TAG, "Added %d songs, %d in all, holding the UI lock for %d ms",
+             static_cast<int>(songs.size()), total, static_cast<int>(heldUs / 1000));
+}
+void Spotify::printPlaylists()
+{
+    ui_lvgl_lock(-1);
+    for (size_t i = 0; i < m_playlists.size(); i++)
+    {
+        const bool recent = std::find(m_recentContexts.begin(), m_recentContexts.end(),
+                                      m_playlists[i].uri) != m_recentContexts.end();
+        printf("%3d %c %s (%s)\n", static_cast<int>(i + 1), recent ? '*' : ' ',
+               m_playlists[i].name.c_str(), m_playlists[i].id.c_str());
+    }
+    printf("%d playlist rows; * = recently used\n", static_cast<int>(m_playlists.size()));
+    ui_lvgl_unlock();
+}
+void Spotify::printSongs()
+{
+    ui_lvgl_lock(-1);
+    printf("Open playlist %s: %d songs loaded, %d in the list, next offset %d, %s\n",
+           m_openPlaylistId.c_str(), static_cast<int>(m_songs.size()), ui_songs_count(),
+           m_songsNextOffset, m_songsMore ? "more to load" : "all loaded");
+    // The first and last songs only: printing thousands would hold the UI lock for seconds.
+    for (size_t i = 0; i < m_songs.size(); i++)
+    {
+        if (i == 10 && m_songs.size() > 20)
+        {
+            printf("  ...\n");
+            i = m_songs.size() - 10;
+        }
+        printf("%4d  %s - %s\n", static_cast<int>(i + 1), m_songs[i].name, m_songs[i].artist);
+    }
+    printf("Songs take %d KB of PSRAM\n", static_cast<int>(m_songs.bytes() / 1024));
+    m_thumbnails.printStats();
+    ui_lvgl_unlock();
 }
 bool Spotify::requestUserInfo()
 {
@@ -1682,6 +2167,7 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
         info.context_uri = context;
     }
     ui_lvgl_unlock();
+    notePlaylistUsed(context);
     m_playbackState.is_playing = playing;
 
     if (newTrack)
@@ -2115,7 +2601,6 @@ void Spotify::loadAccount()
     m_tvActive        = false;
     m_desiredVolume   = -1;
     m_queue.clear();
-    m_activePlaylistId.clear();
     ui_lvgl_lock(-1);
     m_devices.clear();
     showDevices();
@@ -2123,8 +2608,22 @@ void Spotify::loadAccount()
 
     // These delete their own widgets, taking the UI lock to do it.
     m_songQueue.clear();
-    m_playlistItems.clear();
-    m_playlists.erase(m_playlists.begin() + 2, m_playlists.end());
+    m_playlistsGeneration++;
+    m_playlistsRetryOffset = -1;
+    m_songsRetryAtUs       = 0;
+    m_libraryPlaylists.clear();
+    m_loadingPlaylists.clear();
+    m_recentContexts.clear();
+    showPlaylists();
+    ui_lvgl_lock(-1);
+    m_songsGeneration++;
+    m_songs.clear();
+    m_thumbnails.clear();
+    m_activePlaylistId.clear();
+    m_openPlaylistId.clear();
+    m_songsMore = false;
+    ui_songs_clear("");
+    ui_lvgl_unlock();
 
     if (m_spotifyClient.hasActiveUser())
     {
@@ -2179,6 +2678,7 @@ void Spotify::printStatusString()
 void Spotify::setLogLevel(esp_log_level_t level)
 {
     esp_log_level_set(TAG, level);
+    esp_log_level_set("Thumbnails", level);
     m_spotifyClient.setLogLevel(level);
 }
 
@@ -2194,9 +2694,14 @@ const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
                                    "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer', "
                                    "'users', 'user', 'removeUser', 'link', 'linkStop', "
                                    "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute', "
-                                   "'queue'\n"
+                                   "'queue', 'playlists', 'openPlaylist', 'moreSongs', "
+                                   "'scrollSongs', 'songs', 'get', 'playPlaylist', "
+                                   "'shufflePlaylist', 'playSong', 'playIn'\n"
                                    "    arg: device name or ID for 'transfer', account number "
-                                   "for 'user' and 'removeUser', track URI for 'queue'\n";
+                                   "for 'user' and 'removeUser', track URI for 'queue', row "
+                                   "for 'openPlaylist' and 'playSong', rows (negative: up) for "
+                                   "'scrollSongs', API path for 'get', <context URI>[,<track "
+                                   "URI>] for 'playIn'\n";
 static struct
 {
     struct arg_str* action;
@@ -2221,11 +2726,14 @@ void spotify_cmd_init()
                  "action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', "
                  "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
                  "'tv', 'transfer', 'users', 'user', 'removeUser', 'link', 'linkStop', "
-                 "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute', 'queue'");
+                 "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute', 'queue', "
+                 "'playlists', 'openPlaylist', 'moreSongs', 'scrollSongs', 'songs', 'get', "
+                 "'playPlaylist', 'shufflePlaylist', 'playSong', 'playIn'");
     s_spotify_cmd_args.device =
         arg_str0(NULL, NULL, "<arg>",
                  "device name or ID for 'transfer', account number for 'user' and 'removeUser', "
-                 "track URI for 'queue'");
+                 "track URI for 'queue', row for 'openPlaylist' and 'playSong', rows for "
+                 "'scrollSongs', API path for 'get', <context URI>[,<track URI>] for 'playIn'");
     s_spotify_cmd_args.end = arg_end(2);
 
     ESP_ERROR_CHECK(esp_console_cmd_register(&s_spotify_cmd_struct));
@@ -2289,6 +2797,72 @@ int spotify_cmd(int argc, char** argv)
     else if (strcmp(action, "getPlaylists") == 0)
     {
         sp.requestPlaylists();
+    }
+    else if (strcmp(action, "playlists") == 0)
+    {
+        sp.printPlaylists();
+    }
+    else if (strcmp(action, "songs") == 0)
+    {
+        sp.printSongs();
+    }
+    else if (strcmp(action, "moreSongs") == 0)
+    {
+        sp.loadMoreSongs();
+    }
+    else if (strcmp(action, "playPlaylist") == 0 || strcmp(action, "shufflePlaylist") == 0)
+    {
+        // As the buttons on the playlist screen do, Now Playing screen change included
+        ui_lvgl_lock(-1);
+        lv_event_send(strcmp(action, "playPlaylist") == 0 ? ui_Play_Playlist_Btn
+                                                          : ui_Shuffle_Playlist_Btn,
+                      LV_EVENT_CLICKED, NULL);
+        ui_lvgl_unlock();
+    }
+    else if (strcmp(action, "playSong") == 0 && s_spotify_cmd_args.device->count)
+    {
+        ui_lvgl_lock(-1);
+        if (!sp.playSong(atoi(s_spotify_cmd_args.device->sval[0]) - 1))
+            printf("There is no song row %s\n", s_spotify_cmd_args.device->sval[0]);
+        ui_lvgl_unlock();
+    }
+    else if (strcmp(action, "playIn") == 0 && s_spotify_cmd_args.device->count)
+    {
+        // <context URI>[,<track URI>]
+        const std::string arg   = s_spotify_cmd_args.device->sval[0];
+        const size_t      comma = arg.find(',');
+        if (comma == std::string::npos)
+            sp.play("0", arg);
+        else
+            sp.play(arg.substr(comma + 1), arg.substr(0, comma));
+    }
+    else if (strcmp(action, "openPlaylist") == 0 || strcmp(action, "scrollSongs") == 0 ||
+             strcmp(action, "get") == 0)
+    {
+        if (s_spotify_cmd_args.device->count == 0)
+        {
+            printf(SPOTIFY_USAGE_STRING);
+        }
+        else if (strcmp(action, "get") == 0)
+        {
+            sp.apiGet(s_spotify_cmd_args.device->sval[0]);
+        }
+        else
+        {
+            const int n = atoi(s_spotify_cmd_args.device->sval[0]);
+            ui_lvgl_lock(-1);
+            if (strcmp(action, "openPlaylist") == 0)
+            {
+                if (!ui_playlists_open(n - 1))
+                    printf("There is no playlist row %d\n", n);
+            }
+            else
+            {
+                // As the encoder does: a negative step scrolls the list down.
+                lv_obj_scroll_by_bounded(ui_Songs_Container, 0, -n * 50, LV_ANIM_OFF);
+            }
+            ui_lvgl_unlock();
+        }
     }
     else if (strcmp(action, "devices") == 0)
     {

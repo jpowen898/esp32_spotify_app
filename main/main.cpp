@@ -23,6 +23,7 @@
 #include "ui_battery.h"
 #include "ui_devices.h"
 #include "ui_now_playing.h"
+#include "ui_playlists.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
 #include "display_init.h"
@@ -198,9 +199,9 @@ static void apply_encoder_scroll()
 
     lv_obj_t* act_scr = lv_scr_act();
     if (act_scr == ui_Playlists_Screen)
-        lv_obj_scroll_by(ui_Playlists_Container, 0, scroll_amount, LV_ANIM_ON);
+        lv_obj_scroll_by_bounded(ui_Playlists_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_PlayList_Screen)
-        lv_obj_scroll_by(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
+        lv_obj_scroll_by_bounded(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_Queue_Screen)
         lv_obj_scroll_by(ui_Queue_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_Devices_Screen)
@@ -405,6 +406,56 @@ static void ui_link_stop_cb(void)
     sp.stopLinking();
 }
 
+static void ui_playlists_shown_cb(void)
+{
+    sp.playlistsShown();
+}
+
+static bool ui_open_playlist_cb(int row)
+{
+    return sp.openPlaylist(row);
+}
+
+static void ui_play_song_cb(int row)
+{
+    sp.playSong(row);
+}
+
+static void ui_queue_song_cb(int row)
+{
+    sp.queueSong(row);
+}
+
+static bool ui_load_more_songs_cb(void)
+{
+    return sp.loadMoreSongs();
+}
+
+static void ui_visible_songs_cb(int first, int last)
+{
+    sp.setVisibleSongs(first, last);
+}
+
+static bool ui_play_playlist_cb(bool shuffle)
+{
+    return sp.playOpenPlaylist(shuffle);
+}
+
+static void ui_queue_playlist_cb(void)
+{
+    sp.queueOpenPlaylist();
+}
+
+static bool ui_get_song_cb(int index, ui_song_row_t* row)
+{
+    return sp.songText(index, &row->name, &row->artist);
+}
+
+static const lv_img_dsc_t* ui_get_thumb_cb(int index)
+{
+    return sp.songThumbnail(index);
+}
+
 static void ui_set_volume_cb(int percent)
 {
     volume_from_arc = percent;
@@ -524,9 +575,21 @@ extern "C" void app_main(void)
 
     // remove dummy list items created by ui generator
     lv_obj_del(ui_Queue_Item_Panel);
-    lv_obj_remove_event_cb(ui_Playlist_Panel, ui_event_Playlist_Panel);
-    lv_obj_del(ui_Playlist_Panel);
-    lv_obj_del(ui_Playlist_Item_Panel);
+
+    // fill the playlist and song lists of the generated screens
+    static const ui_playlists_callbacks_t playlist_callbacks = {
+        .playlists_shown = ui_playlists_shown_cb,
+        .open_playlist   = ui_open_playlist_cb,
+        .play_song       = ui_play_song_cb,
+        .queue_song      = ui_queue_song_cb,
+        .load_more       = ui_load_more_songs_cb,
+        .visible_songs   = ui_visible_songs_cb,
+        .play_playlist   = ui_play_playlist_cb,
+        .queue_playlist  = ui_queue_playlist_cb,
+        .get_song        = ui_get_song_cb,
+        .get_thumb       = ui_get_thumb_cb,
+    };
+    ui_playlists_init(&playlist_callbacks);
 
     // add the device chip, Devices screen and Play on TV button to the generated screens
     static const ui_devices_callbacks_t device_callbacks = {
@@ -564,8 +627,6 @@ extern "C" void app_main(void)
     lv_timer_ready(lv_timer_create(battery_timer_cb, BATTERY_SAMPLE_MS, NULL));
 
     // adjust all scrollable containers to start at top
-    lv_obj_scroll_by(ui_Playlists_Container, 0, -100, LV_ANIM_OFF);
-    lv_obj_scroll_by(ui_Songs_Container, 0, -100, LV_ANIM_OFF);
     lv_obj_scroll_by(ui_Queue_Container, 0, -100, LV_ANIM_OFF);
     ui_lvgl_unlock();
 
