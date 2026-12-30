@@ -29,6 +29,12 @@ HttpClient::~HttpClient()
 
 void HttpClient::disconnect()
 {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    disconnectLocked();
+}
+
+void HttpClient::disconnectLocked()
+{
     if (m_client)
     {
         esp_http_client_cleanup(m_client); // also closes the connection
@@ -59,7 +65,7 @@ esp_http_client_handle_t HttpClient::clientFor(const std::string& url, bool with
     if (m_client && (host != m_host || withAuth != m_clientHasAuth || wifi != m_wifiChange ||
                      esp_timer_get_time() - m_lastUsedUs > IDLE_REUSE_US))
     {
-        disconnect();
+        disconnectLocked();
     }
 
     reused = m_client != nullptr;
@@ -67,7 +73,7 @@ esp_http_client_handle_t HttpClient::clientFor(const std::string& url, bool with
     {
         if (esp_http_client_set_url(m_client, url.c_str()) != ESP_OK)
         {
-            disconnect();
+            disconnectLocked();
             return nullptr;
         }
         // Headers stay on the handle between requests; each request sets its own again.
@@ -220,6 +226,7 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
                               const std::string& body, const std::string& user,
                               const std::string& password, bool ignore_response)
 {
+    std::lock_guard<std::mutex> lock(m_mutex); // the console task can call in too
     m_lastStatusCode = 0;
     m_retryAfter.clear();
     if (method != HTTP_METHOD_POST && method != HTTP_METHOD_PUT && method != HTTP_METHOD_GET)
@@ -262,7 +269,11 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
             }
         }
 
-        esp_err_t err = esp_http_client_open(client, body.length());
+        // Retrying is safe while the request cannot have reached the server whole, or when the
+        // server closed the connection instead of answering. After a timeout only a GET is
+        // retried, since Spotify may already have acted on a POST or PUT.
+        bool      retryable = true;
+        esp_err_t err       = esp_http_client_open(client, body.length());
         if (err == ESP_OK && !body.empty() &&
             esp_http_client_write(client, body.c_str(), body.length()) < 0)
         {
@@ -271,9 +282,10 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
         if (err == ESP_OK)
         {
             content_length = esp_http_client_fetch_headers(client);
-            if (content_length < 0 || esp_http_client_get_status_code(client) == 0)
+            if (content_length < 0)
             {
-                err = ESP_FAIL;
+                err       = content_length == -ESP_ERR_HTTP_EAGAIN ? ESP_ERR_TIMEOUT : ESP_FAIL;
+                retryable = err != ESP_ERR_TIMEOUT || method == HTTP_METHOD_GET;
             }
         }
         if (err == ESP_OK)
@@ -281,8 +293,8 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
             break;
         }
 
-        disconnect();
-        if (!reused || attempt > 0)
+        disconnectLocked();
+        if (!reused || attempt > 0 || !retryable)
         {
             ESP_LOGE(TAG, "HTTP %s request failed: %s", httpMethodToString(method),
                      esp_err_to_name(err));
@@ -297,17 +309,11 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
     bool                         read_ok       = true;
     if (content_length > 0)
     {
+        // A stalled body comes back short rather than as an error.
         output_buffer->resize(content_length);
         int data_read =
             esp_http_client_read_response(client, output_buffer->data(), output_buffer->size());
-        if (data_read < 0)
-        {
-            read_ok = false;
-        }
-        else
-        {
-            output_buffer->resize(data_read);
-        }
+        read_ok = data_read == content_length;
     }
     else if (esp_http_client_is_chunked_response(client))
     {
@@ -319,7 +325,7 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
         }
         read_ok = data_read == 0;
     }
-    if (read_ok && esp_http_client_flush_response(client, nullptr) != ESP_OK)
+    if (read_ok && !esp_http_client_is_complete_data_received(client))
     {
         read_ok = false;
     }
@@ -335,7 +341,7 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
 
     if (!read_ok || !esp_http_client_is_persistent_connection(client))
     {
-        disconnect();
+        disconnectLocked();
     }
     else
     {

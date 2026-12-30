@@ -18,6 +18,7 @@
 #include <esp_http_client.h>
 #include "esp_log.h"
 #include <memory>
+#include <mutex>
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
@@ -151,6 +152,7 @@ private:
     int         m_lastStatusCode = 0;            ///< HTTP status code of the most recent request
     std::string m_retryAfter;                    ///< Retry-After of the most recent response
 
+    std::mutex               m_mutex;            ///< One request at a time on m_client
     esp_http_client_handle_t m_client = nullptr; ///< Kept connection, or null when there is none
     std::string              m_host;             ///< scheme://host[:port] m_client talks to
     bool                     m_clientHasAuth = false; ///< m_client carries basic auth credentials
@@ -165,6 +167,7 @@ private:
     esp_http_client_handle_t clientFor(const std::string& url, bool withAuth, bool& reused);
 
     static esp_err_t onEvent(esp_http_client_event_t* event);
+    void             disconnectLocked();
 
     /**
      * @brief Check if a string contains valid JSON format
