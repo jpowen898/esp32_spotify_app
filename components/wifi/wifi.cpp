@@ -43,6 +43,9 @@ static bool                     s_wifiConnected = false;
 // come back); and shortly when the driver refuses to start a connection.
 #define RETRY_SLOW_MS (60000)
 #define RETRY_SOON_MS (5000)
+#define GUARD_PERIOD_MS (30000)
+// No attempt, scan or move goes this long without a station event.
+#define GUARD_QUIET_MS (30000)
 
 // Requests from other tasks, handled on the default event loop with the station events so that
 // they never interleave with roaming.
@@ -52,6 +55,7 @@ enum
     ESPWIFI_EVENT_CONNECT, ///< Data: connect_request_t
     ESPWIFI_EVENT_SCAN,
     ESPWIFI_EVENT_RETRY,
+    ESPWIFI_EVENT_GUARD,
 };
 
 typedef struct
@@ -82,11 +86,13 @@ static std::atomic<uint32_t> s_signal_change_count{0};
 static int64_t               s_rssi_sampled_ms = 0;
 static bool s_new_credentials = false; ///< Typed on the screen and not yet seen to work
 static bool s_ignore_leave    = false; ///< start_connection() dropped a link or an attempt
-static esp_timer_handle_t s_retry_timer;
-static char               s_target_ssid[ESPWIFI_SSID_LEN];
-static espwifi_network_t  s_networks[ESPWIFI_MAX_NETWORKS];
-static int                s_network_count = 0;
-static wifi_ap_record_t   s_scan_records[MAX_SCAN_RECORDS];
+static esp_timer_handle_t   s_retry_timer;
+static esp_timer_handle_t   s_guard_timer;
+static std::atomic<int64_t> s_activity_ms{0}; ///< Last station event, connect or scan start
+static char                 s_target_ssid[ESPWIFI_SSID_LEN];
+static espwifi_network_t    s_networks[ESPWIFI_MAX_NETWORKS];
+static int                  s_network_count = 0;
+static wifi_ap_record_t     s_scan_records[MAX_SCAN_RECORDS];
 
 static void set_target_ssid(const char* ssid)
 {
@@ -94,11 +100,17 @@ static void set_target_ssid(const char* ssid)
     strlcpy(s_target_ssid, ssid, sizeof(s_target_ssid));
 }
 
+static void note_activity()
+{
+    s_activity_ms = esp_timer_get_time() / 1000;
+}
+
 static void try_start_scan()
 {
     if (s_scan_wanted && esp_wifi_scan_start(NULL, false) == ESP_OK)
     {
         s_scan_wanted = false;
+        note_activity();
     }
 }
 
@@ -108,6 +120,11 @@ static void retry_timer_cb(void* arg)
     {
         esp_timer_start_once(s_retry_timer, RETRY_SOON_MS * 1000);
     }
+}
+
+static void guard_timer_cb(void* arg)
+{
+    esp_event_post(ESPWIFI_EVENT, ESPWIFI_EVENT_GUARD, NULL, 0, 0); // A full queue waits a period
 }
 
 static void schedule_retry(int64_t delay_ms)
@@ -124,6 +141,7 @@ static void connect_or_retry()
     if (err == ESP_OK)
     {
         esp_timer_stop(s_retry_timer);
+        note_activity();
     }
     else if (err != ESP_ERR_WIFI_CONN)
     {
@@ -165,6 +183,7 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
 {
     const wifi_event_sta_disconnected_t* event = (wifi_event_sta_disconnected_t*) event_data;
     s_wifiConnected                            = false;
+    note_activity();
     ESP_LOGI(TAG, "WIFI_EVENT_STA_DISCONNECTED, reason %d", event->reason);
     const int max_tries = s_new_credentials && is_password_failure(event->reason)
                               ? NEW_PASSWORD_TRIES
@@ -218,6 +237,7 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
 static void wifi_event_scan_done_handler(void* arg, esp_event_base_t event_base, int32_t event_id,
                                          void* event_data)
 {
+    note_activity();
     uint16_t count = MAX_SCAN_RECORDS;
     if (esp_wifi_scan_get_ap_records(&count, s_scan_records) != ESP_OK)
     {
@@ -270,6 +290,7 @@ static void wifi_event_connected_handler(void* arg, esp_event_base_t event_base,
     ESP_LOGI(TAG, "WIFI_EVENT_STA_CONNECTED");
     s_reconnect_times = 0;
     s_ignore_leave    = false;
+    note_activity();
 }
 
 static void ip_event_got_ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id,
@@ -325,6 +346,20 @@ static void request_handler(void* arg, esp_event_base_t event_base, int32_t even
             connect_or_retry(); // The driver refused to start the attempt
         }
     }
+    else if (event_id == ESPWIFI_EVENT_GUARD)
+    {
+        // Invariant: while offline with a network to join, other than after a refused new
+        // password, a station event or the retry timer is always on its way. When neither is,
+        // whichever path lost them, the guard starts joining again.
+        const int64_t quiet_ms = esp_timer_get_time() / 1000 - s_activity_ms;
+        if (!s_wifiConnected && quiet_ms >= GUARD_QUIET_MS && !esp_timer_is_active(s_retry_timer) &&
+            !password_refused() && !s_ssid.get().empty())
+        {
+            ESP_LOGW(TAG, "Guard: offline with nothing in progress for %lld s, joining again",
+                     (long long) (quiet_ms / 1000));
+            restart_connection();
+        }
+    }
 }
 
 static int initialize_wifi(int argc, char** argv)
@@ -352,6 +387,16 @@ static int initialize_wifi(int argc, char** argv)
         .skip_unhandled_events = true,
     };
     ESP_ERROR_CHECK(esp_timer_create(&retry_args, &s_retry_timer));
+    const esp_timer_create_args_t guard_args = {
+        .callback              = guard_timer_cb,
+        .arg                   = NULL,
+        .dispatch_method       = ESP_TIMER_TASK,
+        .name                  = "wifi_guard",
+        .skip_unhandled_events = true,
+    };
+    ESP_ERROR_CHECK(esp_timer_create(&guard_args, &s_guard_timer));
+    note_activity();
+    ESP_ERROR_CHECK(esp_timer_start_periodic(s_guard_timer, GUARD_PERIOD_MS * 1000));
     roam_init();
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
@@ -392,6 +437,7 @@ static void start_connection(const char* ssid, const char* password, bool new_cr
     s_wrong_password  = false;
     s_reconnect_times = 0;
     s_state           = ESPWIFI_CONNECTING;
+    note_activity();
     ESP_LOGI(TAG, "Connecting to %s...", ssid);
     esp_err_t err = esp_wifi_set_config(WIFI_IF_STA, &wifi_config);
     if (err == ESP_OK)
