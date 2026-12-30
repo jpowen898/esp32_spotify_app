@@ -114,11 +114,12 @@ A mesh network has several access points with one name. The knob joins the stron
 - When the signal is weaker than the `roam_rssi` param (default -70 dBm), shortly after joining or later, the knob scans for the network's
   other access points. If one is at least 10 dB stronger it moves to that one, which interrupts the network for about 4 seconds. Spotify
   requests and the Cast volume link reconnect by themselves.
-- While the signal stays weak the checks back off from 30 seconds to 15 minutes, so the knob does not scan all the time. The 10 dB margin
-  keeps it from moving back and forth between two access points.
+- While the signal stays weak the checks back off from 30 seconds to 15 minutes, so the knob does not scan all the time, and a further
+  5 dB drop starts a check at once. The 10 dB margin keeps it from moving back and forth between two access points.
 
 If the network cannot be joined at all, for example while the router restarts, the knob tries again every minute. A password just typed on
-the screen is reported as wrong after two retries instead.
+the screen is reported as wrong after two retries instead. A guard also checks every 30 seconds: if the knob is offline and nothing has
+happened for 30 seconds, it joins the network again and logs `Guard: offline with nothing in progress`.
 
 This works without 802.11k/v support in the network. Set `roam_rssi` with `param set -- roam_rssi -75` (the `--` lets the value start with
 `-`), then `reboot`. The `wifi` console command shows what the knob sees and starts a check by hand.
