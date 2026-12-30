@@ -642,8 +642,9 @@ extern "C" void app_main(void)
 
     // initialize user encoder
     user_encoder_init();
-    xTaskCreate(ui_update_task, "ui_update_task", 8 * 1024, NULL, 5, NULL);
-    xTaskCreate(user_encoder_loop_task, "user_encoder_loop_task", 8 * 1024, NULL, 2, NULL);
+    // Both use under 1.5 KB; stacks come out of the scarce internal RAM.
+    xTaskCreate(ui_update_task, "ui_update_task", 4 * 1024, NULL, 5, NULL);
+    xTaskCreate(user_encoder_loop_task, "user_encoder_loop_task", 4 * 1024, NULL, 2, NULL);
 
     params::ParamMgr::getInstance().listAll();
 
