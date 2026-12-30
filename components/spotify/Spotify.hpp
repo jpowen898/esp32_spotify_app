@@ -518,8 +518,11 @@ private:
     bool m_queueStale = false;            ///< Songs were queued; refresh the queue at the next poll
 
     params::Param<bool> m_djMuteParam = {"dj_mute", true}; ///< Silence the AI DJ's voice
-    bool                m_djTalking   = false;             ///< The DJ is talking between tracks
-    int                 m_djMutedFrom = -1; ///< Knob volume before the DJ was muted, or -1
+    bool                m_djContext   = false; ///< The latest report named the DJ as the context
+    bool                m_djTalking   = false; ///< The DJ is talking between tracks
+    int                 m_djMutedFrom = -1;    ///< Volume before the DJ was muted, or -1
+    bool                m_djMutedCast = false; ///< The mute went to the Cast receiver
+    std::string         m_djMutedDevice;       ///< Spotify device the mute went to otherwise
 
     std::atomic<bool> m_volumeCmdInProgress{false};
     std::atomic<int>  m_desiredVolume{-1};
@@ -666,8 +669,20 @@ private:
     /// Show the AI DJ as playing while it talks between tracks, muting it if dj_mute is set.
     void onDjTalking();
 
-    /// Put back the volume the DJ mute took away, unless the knob has moved it since.
+    /// Note that the DJ is not talking, and put back the volume its mute took away.
+    void endDjTalk();
+
+    /// Turn the knob's volume channel (Cast receiver or Spotify device) to 0, saving the level.
+    void muteForDj();
+
+    /**
+     * @brief Put the saved level back on the channel the DJ mute went to, unless the volume was
+     * changed there since. Kept for a later try while that channel cannot be reached.
+     */
     void restoreDjVolume();
+
+    /// Set a Spotify device's volume now, from the Spotify task. Returns true on success.
+    bool putSpotifyVolume(int percent, const std::string& device_id);
 
     /// How long the task may wait for an action before the playing track is due to be polled.
     uint32_t msUntilPoll();

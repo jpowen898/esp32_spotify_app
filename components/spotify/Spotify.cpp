@@ -364,6 +364,11 @@ void Spotify::task()
                     {
                         body = {{"context_uri", action->context_uri}};
                     }
+                    else if (action->song_uri.empty() && action->context_uri.empty() &&
+                             m_currentlyPlayingInfo.currentTrack.track_uri == DJ_VOICE_URI)
+                    {
+                        body = json::object(); // resume the DJ where it is
+                    }
                     else if (action->song_uri == "0")
                     {
                         body = {{"context_uri", action->context_uri},
@@ -714,6 +719,7 @@ void Spotify::task()
 
                 case SpotifyActionType::SwitchAccount:
                 {
+                    restoreDjVolume(); // while the muting account's token is still in use
                     if (m_spotifyClient.selectUser(action->int_param))
                     {
                         loadAccount();
@@ -727,6 +733,7 @@ void Spotify::task()
 
                 case SpotifyActionType::RemoveAccount:
                 {
+                    restoreDjVolume();
                     if (m_spotifyClient.removeUser(action->int_param))
                     {
                         loadAccount();
@@ -930,6 +937,7 @@ bool Spotify::fetchPlaybackState()
             m_playbackState.device_name.clear();
             m_playbackState.device_id.clear();
             m_playbackState.device_type.clear();
+            endDjTalk();
             onDeviceStateUpdated();
             return true;
         }
@@ -1553,25 +1561,20 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
 
     // While the AI DJ talks, Spotify reports the DJ context with no item.
     const json* item = jsonChild(resp, "item");
+    m_djContext      = context == DJ_CONTEXT_URI;
     if (!item || !item->is_object())
     {
-        if (context == DJ_CONTEXT_URI && playing)
+        if (m_djContext && playing)
         {
             onDjTalking();
+            return;
         }
-        else
-        {
-            ESP_LOGI(TAG, "Nothing to show: %s is playing",
-                     jsonString(resp, "currently_playing_type").c_str());
-        }
+        endDjTalk();
+        ESP_LOGI(TAG, "Nothing to show: %s is playing",
+                 jsonString(resp, "currently_playing_type").c_str());
         return;
     }
-    if (m_djTalking)
-    {
-        ESP_LOGI(TRACK_TAG, "The DJ stopped talking");
-        m_djTalking = false;
-    }
-    restoreDjVolume();
+    endDjTalk();
     TrackInfo track = parseTrack(*item);
     if (track.track_uri.empty())
     {
@@ -1644,7 +1647,9 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
 bool Spotify::guessNextTrack(bool bySkip)
 {
     CurrentlyPlayingInfo& info = m_currentlyPlayingInfo;
-    if (!m_guessNextTrack || m_songQueue.empty() || m_playbackState.repeat_state == "track")
+    // In a DJ session the DJ may talk next, so a guessed track would only flicker past.
+    if (!m_guessNextTrack || m_djContext || m_songQueue.empty() ||
+        m_playbackState.repeat_state == "track")
     {
         return false;
     }
@@ -1682,10 +1687,8 @@ void Spotify::onDjTalking()
 {
     m_guessedFromUri.clear();
     m_confirmDueMs = 0;
-    if (!m_djTalking)
+    if (m_currentlyPlayingInfo.currentTrack.track_uri != DJ_VOICE_URI)
     {
-        m_djTalking = true;
-        ESP_LOGI(TRACK_TAG, "The DJ is talking");
         TrackInfo voice;
         voice.name      = "Spotify DJ";
         voice.artist    = m_djMuteParam.get() ? "Talking (muted)" : "Talking";
@@ -1698,19 +1701,60 @@ void Spotify::onDjTalking()
         showTrackArt();
     }
 
-    if (!m_djMuteParam.get())
+    if (!m_djTalking)
+    {
+        // Muting is decided once per talk, so turning the volume up meanwhile sticks.
+        m_djTalking = true;
+        ESP_LOGI(TRACK_TAG, "The DJ is talking");
+        if (m_djMuteParam.get() && m_djMutedFrom < 0)
+        {
+            muteForDj();
+        }
+    }
+    else if (!m_djMuteParam.get())
     {
         restoreDjVolume();
     }
-    else if (m_djMutedFrom < 0)
+}
+
+void Spotify::endDjTalk()
+{
+    if (m_djTalking)
     {
-        const int volume = knobVolume();
-        if (volume > 0 && setKnobVolume(0))
-        {
-            m_djMutedFrom = volume;
-            ESP_LOGI(TRACK_TAG, "Muted the DJ; volume %d comes back with the next track", volume);
-        }
+        ESP_LOGI(TRACK_TAG, "The DJ stopped talking");
+        m_djTalking = false;
     }
+    restoreDjVolume();
+}
+
+void Spotify::muteForDj()
+{
+    CastVolume& cast = CastVolume::getInstance();
+    int         level;
+    if (m_knobDrivesCast && cast.isReady())
+    {
+        level = static_cast<int>(std::lround(cast.level() * 100.0f));
+        if (level <= 0)
+            return;
+        cast.setLevel(0.0f);
+        m_djMutedCast = true;
+    }
+    else if (m_playbackState.supports_volume && m_desiredVolume > 0 &&
+             !m_playbackState.device_id.empty())
+    {
+        level = m_desiredVolume;
+        if (!putSpotifyVolume(0, m_playbackState.device_id))
+            return;
+        m_djMutedCast   = false;
+        m_djMutedDevice = m_playbackState.device_id;
+    }
+    else
+    {
+        return;
+    }
+    m_djMutedFrom = level;
+    ESP_LOGI(TRACK_TAG, "Muted the DJ on the %s; volume %d comes back with the next track",
+             m_djMutedCast ? "Cast receiver" : "Spotify device", level);
 }
 
 void Spotify::restoreDjVolume()
@@ -1719,22 +1763,76 @@ void Spotify::restoreDjVolume()
     {
         return;
     }
-    if (knobVolume() == 0)
+    if (m_djMutedCast)
     {
-        setKnobVolume(m_djMutedFrom);
-        ESP_LOGI(TRACK_TAG, "Restored volume %d after the DJ", m_djMutedFrom);
+        CastVolume& cast = CastVolume::getInstance();
+        if (!cast.isReady())
+        {
+            return; // try again once the receiver is back
+        }
+        if (std::lround(cast.level() * 100.0f) == 0)
+        {
+            cast.setLevel(m_djMutedFrom / 100.0f);
+            ESP_LOGI(TRACK_TAG, "Restored Cast volume %d after the DJ", m_djMutedFrom);
+        }
+        else
+        {
+            ESP_LOGI(TRACK_TAG, "Cast volume was changed while the DJ was muted; leaving it");
+        }
     }
     else
     {
-        ESP_LOGI(TRACK_TAG, "Volume was changed while the DJ was muted; leaving it");
+        const bool active = m_djMutedDevice == m_playbackState.device_id;
+        if (active && m_desiredVolume < 0)
+        {
+            return; // the device's volume is not known yet
+        }
+        if (active && m_desiredVolume != 0)
+        {
+            ESP_LOGI(TRACK_TAG, "Volume was changed while the DJ was muted; leaving it");
+        }
+        else if (putSpotifyVolume(m_djMutedFrom, m_djMutedDevice))
+        {
+            ESP_LOGI(TRACK_TAG, "Restored volume %d after the DJ", m_djMutedFrom);
+        }
+        else if (active)
+        {
+            return; // try again at the next poll
+        }
+        else
+        {
+            ESP_LOGW(TRACK_TAG, "Could not restore volume %d on a device no longer playing",
+                     m_djMutedFrom);
+        }
     }
     m_djMutedFrom = -1;
+    m_djMutedDevice.clear();
+}
+
+bool Spotify::putSpotifyVolume(int percent, const std::string& device_id)
+{
+    m_spotifyClient.put("me/player/volume?volume_percent=" + std::to_string(percent) +
+                            "&device_id=" + device_id,
+                        "", true);
+    const int code = m_spotifyClient.lastStatusCode();
+    if (code < 200 || code >= 300)
+    {
+        return false;
+    }
+    if (device_id == m_playbackState.device_id)
+    {
+        m_desiredVolume                = percent;
+        m_playbackState.volume_percent = percent;
+        m_lastVolumeChangeTimeMs       = getCurrentTimestampMs();
+    }
+    return true;
 }
 
 uint32_t Spotify::msUntilPoll()
 {
-    const uint64_t now = getCurrentTimestampMs();
-    uint64_t       due = m_lastPollMs + (m_djMutedFrom >= 0 ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS);
+    const uint64_t now   = getCurrentTimestampMs();
+    const bool     muted = m_djTalking && m_djMutedFrom >= 0;
+    uint64_t       due   = m_lastPollMs + (muted ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS);
     if (m_confirmDueMs != 0)
     {
         due = std::min(due, m_confirmDueMs);
@@ -1756,15 +1854,14 @@ void Spotify::onPollDue()
         m_currentlyPlayingInfo.getRemaining_ms() <= 0)
     {
         m_endHandledUri = uri;
-        // In a DJ session the DJ may talk next, so a guessed track would only flicker past.
-        if (m_currentlyPlayingInfo.context_uri == DJ_CONTEXT_URI || !guessNextTrack(false))
+        if (!guessNextTrack(false))
         {
             // Nothing to guess (repeat, or an unknown queue): just ask a moment after the end.
             m_confirmDueMs = now + CONFIRM_DELAY_MS;
         }
         return;
     }
-    const uint32_t period = m_djMutedFrom >= 0 ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS;
+    const uint32_t period = m_djTalking && m_djMutedFrom >= 0 ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS;
     if (m_confirmDueMs != 0 && now < m_confirmDueMs && now < m_lastPollMs + period)
     {
         return; // woken early by an action; not due yet
@@ -1891,6 +1988,7 @@ void Spotify::finishLink(const std::string& code)
     }
 
     setLinkStatus("", "Linking the account...");
+    restoreDjVolume();
     const int slot = m_spotifyClient.linkUser(code);
     if (slot == SpotifyClient::LINK_NO_ROOM)
     {
@@ -1918,8 +2016,10 @@ void Spotify::loadAccount()
     m_guessedFromUri.clear();
     m_endHandledUri.clear();
     m_confirmDueMs = 0;
+    m_djContext    = false;
     m_djTalking    = false;
-    restoreDjVolume();
+    m_djMutedFrom  = -1; // restored, or given up, before the account changed
+    m_djMutedDevice.clear();
 
     m_userInfo             = UserInfo{};
     m_playbackState        = PlaybackState{};
