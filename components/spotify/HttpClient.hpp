@@ -7,6 +7,10 @@
  * This file contains the HttpClient class which provides a simplified interface
  * for making HTTP requests (GET, POST, PUT) on ESP32 devices. It handles JSON
  * parsing and provides basic authentication support using the ESP-IDF HTTP client.
+ * Each instance keeps one connection open between requests to the same host, so a run of
+ * Web API calls pays for one TLS handshake. Requests are serialised, but lastStatusCode() and
+ * responseHeader() describe the latest request from any caller, so one task should own each
+ * instance.
  */
 
 #ifndef ___HTTPCLIENT_HPP__
@@ -16,6 +20,7 @@
 #include <esp_http_client.h>
 #include "esp_log.h"
 #include <memory>
+#include <mutex>
 #include <nlohmann/json.hpp>
 
 using json = nlohmann::json;
@@ -36,6 +41,18 @@ public:
      * @brief Constructor for HttpClient
      */
     HttpClient();
+    ~HttpClient();
+    HttpClient(const HttpClient&)            = delete;
+    HttpClient& operator=(const HttpClient&) = delete;
+
+    /// Close the kept connection; the next request opens a new one.
+    void disconnect();
+
+    /**
+     * @brief Value of a header in the most recent response, or empty if it had none
+     * @param name Header name, case ignored; only Retry-After is kept
+     */
+    std::string responseHeader(const char* name) const;
 
     /**
      * @brief Perform a GET request and return parsed JSON response
@@ -135,6 +152,24 @@ public:
 private:
     const char* TAG              = "HttpClient"; ///< Log tag for ESP-IDF logging
     int         m_lastStatusCode = 0;            ///< HTTP status code of the most recent request
+    std::string m_retryAfter;                    ///< Retry-After of the most recent response
+
+    std::mutex               m_mutex;            ///< One request at a time on m_client
+    esp_http_client_handle_t m_client = nullptr; ///< Kept connection, or null when there is none
+    std::string              m_host;             ///< scheme://host[:port] m_client talks to
+    bool                     m_clientHasAuth = false; ///< m_client carries basic auth credentials
+    uint32_t                 m_wifiChange    = 0;     ///< Wi-Fi change count when m_client opened
+    int64_t                  m_lastUsedUs    = 0;     ///< When m_client last finished a request
+
+    /**
+     * @brief Get a client for the URL: the kept one when it goes to the same host and is still
+     * fresh, else a new one in its place.
+     * @param reused Set to true when the kept client is used, so a failure may be a stale socket
+     */
+    esp_http_client_handle_t clientFor(const std::string& url, bool withAuth, bool& reused);
+
+    static esp_err_t onEvent(esp_http_client_event_t* event);
+    void             disconnectLocked();
 
     /**
      * @brief Check if a string contains valid JSON format

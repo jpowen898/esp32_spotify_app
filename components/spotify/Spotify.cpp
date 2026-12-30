@@ -168,6 +168,7 @@ std::unique_ptr<Spotify::AlbumArt> Spotify::downloadAndDecodeAlbumArt(const std:
 
     HttpClient                   httpClient;
     std::unique_ptr<std::string> resp = httpClient.performRequestRaw(HTTP_METHOD_GET, url);
+    httpClient.disconnect(); // free the TLS session before the decode needs memory
 
     if (!resp || resp->empty())
     {
@@ -277,6 +278,7 @@ void Spotify::task()
     {
         if (!is_wifi_connected())
         {
+            m_spotifyClient.getHttpClient().disconnect(); // the socket will not survive
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
         else if (xQueueReceive(m_actionQueue, &action, pdMS_TO_TICKS(2000)) == pdPASS)
@@ -338,6 +340,7 @@ void Spotify::task()
                 case SpotifyActionType::Next:
                 {
                     m_spotifyClient.post("me/player/next", "", true);
+                    reportIfUnanswered("Skip");
                     updateCurrentlyPlaying();
                 }
                 break;
@@ -345,6 +348,7 @@ void Spotify::task()
                 case SpotifyActionType::Previous:
                 {
                     m_spotifyClient.post("me/player/previous", "", true);
+                    reportIfUnanswered("Previous");
                     updateCurrentlyPlaying();
                 }
                 break;
@@ -742,8 +746,13 @@ void Spotify::task()
                     {
                         ESP_LOGI(TAG, "Added to queue: %s", action->str_param.c_str());
                     }
+                    reportIfUnanswered("Add to queue");
                 }
                 break;
+
+                case SpotifyActionType::RefreshToken:
+                    m_spotifyClient.refreshToken();
+                    break;
 
                 case SpotifyActionType::GetDevices:
                 {
@@ -818,6 +827,7 @@ void Spotify::task()
                         HttpClient                   httpClient;
                         std::unique_ptr<std::string> resp = httpClient.performRequestRaw(
                             HTTP_METHOD_GET, m_currentlyPlayingInfo.album_art.url);
+                        httpClient.disconnect();
 
                         if (resp)
                         {
@@ -949,6 +959,10 @@ void Spotify::task()
             // update periodically if no other actions
             updateCurrentlyPlaying();
             updatePlaybackState();
+        }
+        else
+        {
+            m_spotifyClient.getHttpClient().disconnect(); // nothing to poll for
         }
         updateDeviceChip();
     }
@@ -1291,6 +1305,15 @@ void Spotify::onDeviceStateUpdated()
     m_knobDrivesCast = tvActive || !m_hasActiveDevice;
     updateDeviceChip();
 }
+// A POST is not retried once it may have reached Spotify, so say when one got no answer.
+void Spotify::reportIfUnanswered(const char* what)
+{
+    if (m_spotifyClient.lastStatusCode() == 0)
+    {
+        setStatus(std::string(what) + " failed", STATUS_HOLD_MS);
+    }
+}
+
 void Spotify::setStatus(const std::string& text, uint32_t hold_ms)
 {
     m_status         = text;
@@ -1448,6 +1471,11 @@ bool Spotify::play(std::string song_uri, std::string context_uri)
     QUEUE_ACTION(action);
     updateCurrentlyPlaying();
     return updatePlaybackState();
+}
+bool Spotify::refreshToken()
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::RefreshToken, m_verbose};
+    QUEUE_ACTION_AND_RET(action);
 }
 bool Spotify::updatePlaybackState()
 {

@@ -327,13 +327,10 @@ public:
     bool updatePlaybackState();
 
     /**
-     * @brief Refresh the Spotify API access token
-     * @return true if successful, false otherwise
+     * @brief Queue a refresh of the Spotify API access token
+     * @return true if the action was queued
      */
-    bool refreshToken()
-    {
-        return m_spotifyClient.refreshToken();
-    }
+    bool refreshToken();
 
     /**
      * @brief Request user information
@@ -625,6 +622,7 @@ private:
      * @param hold_ms How long to show it; 0 keeps it until the next setStatus call
      */
     void setStatus(const std::string& text, uint32_t hold_ms = 0);
+    void reportIfUnanswered(const char* what);
     void updateDeviceChip();
     void showDevices();
 
@@ -710,7 +708,8 @@ private:
         FinishLinking,          ///< Link the account an authorization code belongs to
         GetAlbumArt,            ///< Get album art for the currently playing track
         GetCurrentAlbumArt,     ///< Get and display album art for current track
-        GetNextAlbumArt         ///< Get and cache album art for next track
+        GetNextAlbumArt,        ///< Get and cache album art for next track
+        RefreshToken            ///< Refresh the access token
     };
 
     /**
@@ -800,6 +799,8 @@ private:
                     return "GetCurrentAlbumArt";
                 case SpotifyActionType::GetNextAlbumArt:
                     return "GetNextAlbumArt";
+                case SpotifyActionType::RefreshToken:
+                    return "RefreshToken";
                 default:
                     return "Unknown";
             }
