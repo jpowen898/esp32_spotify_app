@@ -27,6 +27,8 @@ constexpr int           BURST               = 16;   // Conversions averaged per 
 constexpr int           SMOOTHING           = 4;    // Each sample moves the average 1/SMOOTHING
 constexpr int           JUMP_MV             = 300;  // A change this big restarts the average
 constexpr int           USB_MIN_MV          = 4450; // Above a full cell (4.2 V): USB power
+constexpr int           USB_HYST_MV         = 100;  // USB ends only below USB_MIN_MV - USB_HYST_MV
+constexpr int           MAX_FAILED = 3; // Failed bursts in a row before the state turns unknown
 
 const char* TAG = "battery";
 
@@ -47,6 +49,7 @@ adc_oneshot_unit_handle_t s_adc  = nullptr;
 adc_cali_handle_t         s_cali = nullptr;
 battery_state_t           s_state{0, 0, 0, -1, BATTERY_SOURCE_UNKNOWN};
 int                       s_smoothed_mv = 0;
+int                       s_failed      = 0; ///< Bursts in a row with no conversion
 
 int percent_from_mv(int mv)
 {
@@ -162,7 +165,16 @@ battery_state_t battery_sample(void)
         }
     }
     if (n == 0)
+    {
+        if (++s_failed >= MAX_FAILED)
+        {
+            s_state.source  = BATTERY_SOURCE_UNKNOWN;
+            s_state.percent = -1;
+            s_smoothed_mv   = 0;
+        }
         return s_state;
+    }
+    s_failed = 0;
 
     const int raw = sum / n;
     int       pin_mv;
@@ -179,7 +191,10 @@ battery_state_t battery_sample(void)
     s_state.raw     = raw;
     s_state.pin_mv  = pin_mv;
     s_state.rail_mv = s_smoothed_mv;
-    s_state.source  = s_smoothed_mv >= USB_MIN_MV ? BATTERY_SOURCE_USB : BATTERY_SOURCE_BATTERY;
+    const bool usb  = s_state.source == BATTERY_SOURCE_USB
+                          ? s_smoothed_mv >= USB_MIN_MV - USB_HYST_MV
+                          : s_smoothed_mv >= USB_MIN_MV;
+    s_state.source  = usb ? BATTERY_SOURCE_USB : BATTERY_SOURCE_BATTERY;
     s_state.percent =
         s_state.source == BATTERY_SOURCE_BATTERY ? percent_from_mv(s_smoothed_mv) : -1;
     return s_state;
