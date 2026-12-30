@@ -1,0 +1,66 @@
+---
+name: flash-and-test-knob
+description: Build the firmware, flash it to the attached WaveShare knob and exercise it over the serial console. Use when a change needs checking on the real device, when setting device params, or when reading device logs.
+---
+
+# Flash and test the knob
+
+## Build
+
+```bash
+. ~/.espressif/tools/activate_idf_v5.5.4.sh   # use the installed 5.5.x version
+idf.py build
+```
+
+If `git status` lists `sdkconfig` afterwards and no option change was intended, drop the rewrite
+with `git checkout sdkconfig`.
+
+## Flash
+
+Ask the user first unless they already said to flash this device in the current task. Flashing
+replaces whatever build is on the knob, which may be one that was never pushed; NVS params survive.
+
+```bash
+idf.py -p /dev/ttyACM0 flash
+```
+
+- To keep the build that is being replaced, read it back first:
+  `esptool.py -p /dev/ttyACM0 read_flash 0x10000 0x300000 backup/<name>.bin` (`backup/` is
+  git-ignored), and restore it with `write_flash 0x10000`.
+- Do not erase flash, change `partitions.csv`, or touch efuses.
+- The console must stay on USB-JTAG serial (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`). A build with
+  the console on USB-OTG CDC reboots the chip whenever a serial port closes and makes the knob
+  re-enumerate under another name; if the port goes silent after such a flash, the knob needs to
+  be unplugged and plugged back in.
+
+## Console
+
+`tools/console.py` sends one console command per argument and prints the device output for
+`--wait` seconds after each. With no command it only listens.
+
+```bash
+tools/console.py heap top
+tools/console.py --wait 12 reboot            # boot log
+tools/console.py --wait 8 "spotify devices"
+tools/console.py --wait 30                   # watch the log
+```
+
+| Command                                       | Use                                                     |
+| --------------------------------------------- | ------------------------------------------------------- |
+| `param list`, `param set <name> <value>`      | Settings; `reboot` afterwards, they are read at boot    |
+| `spotify status\|play\|pause\|next\|previous` | Playback                                                |
+| `spotify devices`                             | List Spotify Connect devices (`*` marks the active one) |
+| `spotify tv`                                  | Start playing on the TV, waking it if needed            |
+| `spotify transfer "<name or id>"`             | Move playback to a device                               |
+| `cast status\|up\|down`                       | Cast volume link state; step one detent                 |
+| `heap`, `top`, `ping <host>`                  | Memory, tasks, network                                  |
+
+`spotify <action>` runs the action with verbose logging, which prints the raw Web API JSON.
+
+## After a flash
+
+- The boot log reaches `STA_GOT_IP` with no `abort()`, `Guru Meditation` or reboot loop.
+- `heap` shows internal heap separately: watch its minimum after exercising network features.
+- Wi-Fi credentials, Spotify tokens and other secrets are the user's to enter. Set only
+  non-secret params yourself.
+- Say which behaviours were exercised on the device and which were not.

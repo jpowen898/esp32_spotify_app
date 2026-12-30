@@ -1,0 +1,4 @@
+interface:
+  display_name: "Preview UI"
+  short_description: "Render the knob's screens on the host"
+  default_prompt: "Use $preview-ui to render the knob's screens and check the layout."
