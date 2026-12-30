@@ -35,6 +35,8 @@ extern "C"
         void (*load_more)(void);        ///< The song list was scrolled close to its last row
         /// The song rows on screen, plus a margin, are now first to last (inclusive).
         void (*visible_songs)(int first, int last);
+        void (*play_playlist)(bool shuffle); ///< Play or Shuffle tapped; Now Playing is shown
+        void (*queue_playlist)(void);        ///< The add-to-queue button of the playlist tapped
     } ui_playlists_callbacks_t;
 
     /** Restyle the generated screens and remove their sample rows. Call once, after ui_init(). */

@@ -62,6 +62,9 @@ tools/console.py --wait 30                   # watch the log
 | `spotify openPlaylist <n>`                     | Open playlist row n as if tapped                        |
 | `spotify scrollSongs <n>`, `spotify moreSongs` | Scroll the song list n rows; load its next page         |
 | `spotify songs`                                | Loaded songs and the thumbnail cache                    |
+| `spotify playPlaylist`, `shufflePlaylist`      | Press the open playlist's Play or Shuffle button        |
+| `spotify playSong <n>`                         | Tap song row n of the open playlist                     |
+| `spotify playIn <context>[,<track>]`           | Play a context URI, from a track URI                    |
 | `spotify get "<path>"`                         | Raw reply of a Web API GET                              |
 
 `spotify <action>` runs the action with verbose logging, which prints the raw Web API JSON.

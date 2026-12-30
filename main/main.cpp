@@ -392,6 +392,16 @@ static void ui_visible_songs_cb(int first, int last)
     sp.setVisibleSongs(first, last);
 }
 
+static void ui_play_playlist_cb(bool shuffle)
+{
+    sp.playOpenPlaylist(shuffle);
+}
+
+static void ui_queue_playlist_cb(void)
+{
+    sp.queueOpenPlaylist();
+}
+
 static void ui_set_volume_cb(int percent)
 {
     volume_from_arc = percent;
@@ -492,11 +502,13 @@ extern "C" void app_main(void)
 
     // fill the playlist and song lists of the generated screens
     static const ui_playlists_callbacks_t playlist_callbacks = {
-        .open_playlist = ui_open_playlist_cb,
-        .play_song     = ui_play_song_cb,
-        .queue_song    = ui_queue_song_cb,
-        .load_more     = ui_load_more_songs_cb,
-        .visible_songs = ui_visible_songs_cb,
+        .open_playlist  = ui_open_playlist_cb,
+        .play_song      = ui_play_song_cb,
+        .queue_song     = ui_queue_song_cb,
+        .load_more      = ui_load_more_songs_cb,
+        .visible_songs  = ui_visible_songs_cb,
+        .play_playlist  = ui_play_playlist_cb,
+        .queue_playlist = ui_queue_playlist_cb,
     };
     ui_playlists_init(&playlist_callbacks);
 

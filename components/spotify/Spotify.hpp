@@ -327,6 +327,17 @@ public:
     bool queueSong(int row);
 
     /**
+     * @brief Play the open playlist from its first song, or shuffled from a random loaded one,
+     * switching shuffle to match. Call with the UI lock held.
+     */
+    bool playOpenPlaylist(bool shuffle);
+
+    /**
+     * @brief Add the first loaded songs of the open playlist to the queue. UI lock held.
+     */
+    bool queueOpenPlaylist();
+
+    /**
      * @brief Note which song rows are on screen, so their thumbnails get loaded. Any task.
      */
     void setVisibleSongs(int first, int last);
@@ -514,10 +525,6 @@ public:
      */
     bool getNextAlbumArt();
 
-    static void playlist_play_cb(lv_event_t* e);
-    static void playlist_queue_cb(lv_event_t* e);
-    static void playlist_shuffle_cb(lv_event_t* e);
-
 private:
     const char*    TAG = "Spotify"; ///< Log tag for ESP-IDF logging
     UserInfo       m_userInfo;
@@ -561,6 +568,8 @@ private:
     void fetchRecentContexts();
     void showPlaylists();
     void fetchSongsPage(const std::string& id, int offset, uint32_t generation);
+    /// Play the loaded songs from row on as a plain track list, for a list with no context.
+    bool playSongList(int row);
     void notePlaylistUsed(const std::string& context_uri);
 
     AlbumArt m_nextAlbumArt; ///< Album art for the next track (pre-loaded for caching)

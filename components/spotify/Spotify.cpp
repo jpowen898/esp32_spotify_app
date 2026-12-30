@@ -62,6 +62,8 @@ const char*    RECENTLY_PLAYED_ID       = "spotify:collection:recently_played";
 const int      PLAYLISTS_PAGE           = 50; ///< The most me/playlists returns at once
 const int      SONGS_PAGE               = 20; ///< Songs per page of an open playlist
 const size_t   ROWS_PER_LOCK            = 3;  ///< Song rows added per hold of the UI lock
+const int      PLAY_LIST_MAX            = 50; ///< Tracks sent when a list has no context
+const int      QUEUE_ALL_MAX            = 20; ///< Songs the queue button adds
 const int      RECENT_TRACKS            = 50; ///< The most recently-played returns
 // Only the fields a song row needs: a page of 20 playlist items shrinks from ~70 KB to ~11 KB.
 const char* SONG_FIELDS =
@@ -274,41 +276,6 @@ std::unique_ptr<Spotify::AlbumArt> Spotify::downloadAndDecodeAlbumArt(const std:
     return albumArt;
 }
 
-void Spotify::playlist_play_cb(lv_event_t* e)
-{
-    lv_event_code_t event_code = lv_event_get_code(e);
-
-    if (event_code == LV_EVENT_CLICKED)
-    {
-        Spotify::getInstance().play("0", Spotify::getInstance().m_activePlaylistId);
-        if (Spotify::getInstance().getPlaybackState().shuffle_state)
-            Spotify::getInstance().toggleShuffle();
-    }
-}
-void Spotify::playlist_queue_cb(lv_event_t* e)
-{
-    lv_event_code_t event_code = lv_event_get_code(e);
-
-    if (event_code == LV_EVENT_CLICKED)
-    {
-        for (const auto& song : Spotify::getInstance().m_songs)
-        {
-            Spotify::getInstance().addToQueue(song.uri);
-        }
-    }
-}
-void Spotify::playlist_shuffle_cb(lv_event_t* e)
-{
-    lv_event_code_t event_code = lv_event_get_code(e);
-
-    if (event_code == LV_EVENT_CLICKED)
-    {
-        Spotify::getInstance().play("", Spotify::getInstance().m_activePlaylistId);
-        if (!Spotify::getInstance().getPlaybackState().shuffle_state)
-            Spotify::getInstance().toggleShuffle();
-    }
-}
-
 Spotify::Spotify()
 {
     setLogLevel(ESP_LOG_WARN);
@@ -332,9 +299,6 @@ void Spotify::start_task()
 void Spotify::task()
 {
     showPlaylists();
-    lv_obj_add_event_cb(ui_Play_Playlist_Btn, playlist_play_cb, LV_EVENT_ALL, this);
-    lv_obj_add_event_cb(ui_Queue_Playlist_Btn, playlist_queue_cb, LV_EVENT_ALL, this);
-    lv_obj_add_event_cb(ui_Shuffle_Playlist_Btn, playlist_shuffle_cb, LV_EVENT_ALL, this);
     SpotifyAction* action;
     while (true)
     {
@@ -361,7 +325,21 @@ void Spotify::task()
                     }
 
                     json body;
-                    if (action->song_uri == "0")
+                    if (!action->str_param.empty())
+                    {
+                        // Tracks with no context to play them in, separated by spaces
+                        json   uris  = json::array();
+                        size_t start = 0;
+                        while (start < action->str_param.size())
+                        {
+                            size_t end = action->str_param.find(' ', start);
+                            end        = end == std::string::npos ? action->str_param.size() : end;
+                            uris.push_back(action->str_param.substr(start, end - start));
+                            start = end + 1;
+                        }
+                        body = {{"uris", uris}};
+                    }
+                    else if (action->song_uri == "0")
                     {
                         body = {{"context_uri", action->context_uri},
                                 {"offset", {{"position", 0}}},
@@ -1533,7 +1511,39 @@ bool Spotify::playSong(int row)
 {
     if (row < 0 || row >= static_cast<int>(m_songs.size()))
         return false;
-    play(m_songs[row].uri, m_activePlaylistId);
+    if (m_activePlaylistId.empty())
+        playSongList(row);
+    else
+        play(m_songs[row].uri, m_activePlaylistId);
+    return requestQueue();
+}
+bool Spotify::playSongList(int row)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::Play, m_verbose};
+    for (size_t i = row; i < m_songs.size() && i < static_cast<size_t>(row + PLAY_LIST_MAX); i++)
+        action->str_param += (action->str_param.empty() ? "" : " ") + m_songs[i].uri;
+    QUEUE_ACTION(action);
+    updateCurrentlyPlaying();
+    return updatePlaybackState();
+}
+bool Spotify::playOpenPlaylist(bool shuffle)
+{
+    if (m_songs.empty())
+        return false;
+    if (shuffle != m_playbackState.shuffle_state)
+        toggleShuffle();
+    if (m_activePlaylistId.empty())
+        playSongList(0);
+    else if (shuffle)
+        play(m_songs[esp_random() % m_songs.size()].uri, m_activePlaylistId);
+    else
+        play("0", m_activePlaylistId);
+    return requestQueue();
+}
+bool Spotify::queueOpenPlaylist()
+{
+    for (size_t i = 0; i < m_songs.size() && i < static_cast<size_t>(QUEUE_ALL_MAX); i++)
+        addToQueue(m_songs[i].uri);
     return requestQueue();
 }
 bool Spotify::queueSong(int row)
@@ -2112,10 +2122,12 @@ const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
                                    "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer', "
                                    "'users', 'user', 'removeUser', 'link', 'linkStop', "
                                    "'getAlbumArt', 'getNextAlbumArt', 'playlists', "
-                                   "'openPlaylist', 'moreSongs', 'scrollSongs', 'songs', 'get'\n"
+                                   "'openPlaylist', 'moreSongs', 'scrollSongs', 'songs', 'get', "
+                                   "'playPlaylist', 'shufflePlaylist', 'playSong', 'playIn'\n"
                                    "    arg: device name or ID for 'transfer', account number "
-                                   "for 'user' and 'removeUser', row for 'openPlaylist', rows "
-                                   "(negative: up) for 'scrollSongs', API path for 'get'\n";
+                                   "for 'user' and 'removeUser', row for 'openPlaylist' and "
+                                   "'playSong', rows (negative: up) for 'scrollSongs', API path "
+                                   "for 'get', <context URI>[,<track URI>] for 'playIn'\n";
 static struct
 {
     struct arg_str* action;
@@ -2141,11 +2153,13 @@ void spotify_cmd_init()
                  "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
                  "'tv', 'transfer', 'users', 'user', 'removeUser', 'link', 'linkStop', "
                  "'getAlbumArt', 'getNextAlbumArt', 'playlists', 'openPlaylist', 'moreSongs', "
-                 "'scrollSongs', 'songs', 'get'");
+                 "'scrollSongs', 'songs', 'get', 'playPlaylist', 'shufflePlaylist', 'playSong', "
+                 "'playIn'");
     s_spotify_cmd_args.device =
         arg_str0(NULL, NULL, "<arg>",
                  "device name or ID for 'transfer', account number for 'user' and 'removeUser', "
-                 "row for 'openPlaylist', rows for 'scrollSongs', API path for 'get'");
+                 "row for 'openPlaylist' and 'playSong', rows for 'scrollSongs', API path for "
+                 "'get', <context URI>[,<track URI>] for 'playIn'");
     s_spotify_cmd_args.end = arg_end(2);
 
     ESP_ERROR_CHECK(esp_console_cmd_register(&s_spotify_cmd_struct));
@@ -2221,6 +2235,32 @@ int spotify_cmd(int argc, char** argv)
     else if (strcmp(action, "moreSongs") == 0)
     {
         sp.loadMoreSongs();
+    }
+    else if (strcmp(action, "playPlaylist") == 0 || strcmp(action, "shufflePlaylist") == 0)
+    {
+        // As the buttons on the playlist screen do, Now Playing screen change included
+        ui_lvgl_lock(-1);
+        lv_event_send(strcmp(action, "playPlaylist") == 0 ? ui_Play_Playlist_Btn
+                                                          : ui_Shuffle_Playlist_Btn,
+                      LV_EVENT_CLICKED, NULL);
+        ui_lvgl_unlock();
+    }
+    else if (strcmp(action, "playSong") == 0 && s_spotify_cmd_args.device->count)
+    {
+        ui_lvgl_lock(-1);
+        if (!sp.playSong(atoi(s_spotify_cmd_args.device->sval[0]) - 1))
+            printf("There is no song row %s\n", s_spotify_cmd_args.device->sval[0]);
+        ui_lvgl_unlock();
+    }
+    else if (strcmp(action, "playIn") == 0 && s_spotify_cmd_args.device->count)
+    {
+        // <context URI>[,<track URI>]
+        const std::string arg   = s_spotify_cmd_args.device->sval[0];
+        const size_t      comma = arg.find(',');
+        if (comma == std::string::npos)
+            sp.play("0", arg);
+        else
+            sp.play(arg.substr(comma + 1), arg.substr(0, comma));
     }
     else if (strcmp(action, "openPlaylist") == 0 || strcmp(action, "scrollSongs") == 0 ||
              strcmp(action, "get") == 0)

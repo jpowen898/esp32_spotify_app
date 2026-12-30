@@ -158,6 +158,20 @@ static void song_clicked(lv_event_t* e)
         s_callbacks.play_song((int) (intptr_t) lv_event_get_user_data(e));
 }
 
+static void play_playlist_clicked(lv_event_t* e)
+{
+    if (s_callbacks.play_playlist)
+        s_callbacks.play_playlist(lv_event_get_target(e) == ui_Shuffle_Playlist_Btn);
+    ui_screen_show(ui_Now_Playing_Screen);
+}
+
+static void queue_playlist_clicked(lv_event_t* e)
+{
+    (void) e;
+    if (s_callbacks.queue_playlist)
+        s_callbacks.queue_playlist();
+}
+
 static void queue_clicked(lv_event_t* e)
 {
     if (s_callbacks.queue_song)
@@ -232,6 +246,9 @@ void ui_playlists_init(const ui_playlists_callbacks_t* callbacks)
     lv_obj_set_style_text_align(ui_Playlist_Title_Name_Label, LV_TEXT_ALIGN_CENTER,
                                 LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_add_event_cb(ui_Songs_Container, songs_scrolled, LV_EVENT_SCROLL, NULL);
+    lv_obj_add_event_cb(ui_Play_Playlist_Btn, play_playlist_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_Shuffle_Playlist_Btn, play_playlist_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_Queue_Playlist_Btn, queue_playlist_clicked, LV_EVENT_CLICKED, NULL);
 
     s_songs_footer = lv_label_create(ui_Songs_Container);
     lv_obj_set_width(s_songs_footer, PLAYLIST_LABEL_WIDTH);
