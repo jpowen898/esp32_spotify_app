@@ -85,10 +85,10 @@ std::atomic<int>     s_moves{0};
 std::atomic<bool>    s_just_moved{false}; ///< Joined or gave up on another access point
 std::atomic<int64_t> s_scan_started_ms{0};
 int64_t              s_last_scan_ms = 0;
-bool                 s_scan_forced  = false;
-Node                 s_target;
-int                  s_attempts;
-int64_t              s_move_started_ms;
+bool    s_scan_keeps_backoff = false; ///< The scan was asked for, not due: leave the back-off as is
+Node    s_target;
+int     s_attempts;
+int64_t s_move_started_ms;
 
 /// An access point that refused a move, skipped until ROAM_FAILED_SKIP_MS after it did.
 struct Failure
@@ -214,7 +214,8 @@ void check_move_timeout()
 }
 
 /// Look at the signal and scan for the other access points when it is poor or the check is forced.
-void check(bool forced)
+/// event_rssi is the average signal of the threshold event that caused the check, or 0.
+void check(bool forced, int event_rssi)
 {
     if (s_move != Move::NONE)
     {
@@ -230,16 +231,18 @@ void check(bool forced)
     }
     if (esp_wifi_sta_get_ap_info(&s_ap) != ESP_OK)
         return;
+    // The event reports an average, which can sit below the threshold while one reading is above.
+    const int signal = event_rssi != 0 && event_rssi < s_ap.rssi ? event_rssi : s_ap.rssi;
     if (!forced)
     {
-        if (s_ap.rssi > s_rssi_poor + ROAM_HYSTERESIS_DB)
+        if (signal > s_rssi_poor + ROAM_HYSTERESIS_DB)
         {
             ESP_LOGI(TAG, "roam: stay on " MACSTR " at %d dBm, signal is fine", MAC2STR(s_ap.bssid),
-                     s_ap.rssi);
+                     signal);
             watch_signal();
             return;
         }
-        if (s_ap.rssi > s_rssi_poor)
+        if (signal > s_rssi_poor)
         {
             // Close to the threshold: look again later without scanning, and hear about a drop
             // below it straight away.
@@ -263,10 +266,10 @@ void check(bool forced)
         schedule_check(ROAM_BUSY_RETRY_MS);
         return;
     }
-    s_scan_running    = true;
-    s_scan_started_ms = now_ms();
-    s_last_scan_ms    = s_scan_started_ms;
-    s_scan_forced     = forced;
+    s_scan_running       = true;
+    s_scan_started_ms    = now_ms();
+    s_last_scan_ms       = s_scan_started_ms;
+    s_scan_keeps_backoff = forced || event_rssi != 0;
 }
 
 void start_move(const Node& node, int rssi)
@@ -288,7 +291,7 @@ void start_move(const Node& node, int rssi)
 }
 
 /// Move to the strongest other access point of the last scan if it is clearly stronger.
-void decide(bool forced)
+void decide(bool keep_backoff)
 {
     if (!is_wifi_connected() || s_move != Move::NONE || esp_wifi_sta_get_ap_info(&s_ap) != ESP_OK)
         return;
@@ -332,16 +335,23 @@ void decide(bool forced)
                  MAC2STR(s_ap.bssid), rssi);
 
     if (rssi > s_rssi_poor + ROAM_HYSTERESIS_DB)
+    {
         watch_signal();
-    else if (!forced || s_next_check_ms == 0)
+        return;
+    }
+    // Still poor: hear about a further drop, and look again after the back-off anyway.
+    esp_wifi_set_rssi_threshold(rssi - ROAM_HYSTERESIS_DB);
+    if (!keep_backoff)
         schedule_backoff();
+    else if (s_next_check_ms == 0)
+        schedule_check(s_backoff_ms);
 }
 
 void event_handler(void*, esp_event_base_t base, int32_t id, void* data)
 {
     if (base == ROAM_EVENT && id == ROAM_EVENT_CHECK)
     {
-        check(*(const bool*) data);
+        check(*(const bool*) data, 0);
     }
     else if (base == ROAM_EVENT && id == ROAM_EVENT_JOIN)
     {
@@ -355,7 +365,7 @@ void event_handler(void*, esp_event_base_t base, int32_t id, void* data)
         ESP_LOGI(TAG, "roam: signal dropped to %d dBm", (int) event->rssi);
         // Even with a back-off check pending; the gap between scans keeps this from scanning often.
         if (!scan_running() && s_move == Move::NONE)
-            check(false);
+            check(false, event->rssi != 0 ? event->rssi : s_rssi_poor);
     }
 }
 
@@ -633,5 +643,5 @@ void roam_on_scan_done(const wifi_ap_record_t* records, int count)
     }
 
     if (s_scan_running.exchange(false))
-        decide(s_scan_forced);
+        decide(s_scan_keeps_backoff);
 }
