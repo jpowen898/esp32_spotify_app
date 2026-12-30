@@ -12,6 +12,7 @@
 #include "lvgl.h"
 #include "ui.h"
 #include "ui_accounts.h"
+#include "ui_battery.h"
 #include "ui_devices.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
@@ -123,6 +124,7 @@ int main(int argc, char** argv)
     ui_accounts_init(&account_callbacks);
     const ui_volume_callbacks_t volume_callbacks = {0};
     ui_volume_init(&volume_callbacks);
+    ui_battery_init();
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
     lv_label_set_text(ui_Artist_Label, "M83");
@@ -142,6 +144,16 @@ int main(int argc, char** argv)
     snapshot(ui_Now_Playing_Screen, "now_playing_art_volume_off");
     ui_volume_hide();
     snapshot(ui_Now_Playing_Screen, "now_playing_art");
+    ui_battery_set(90, false);
+    snapshot(ui_Now_Playing_Screen, "battery_full");
+    ui_battery_set(45, false);
+    snapshot(ui_Now_Playing_Screen, "battery_half");
+    ui_battery_set(8, false);
+    snapshot(ui_Now_Playing_Screen, "battery_low");
+    ui_battery_set(-1, true);
+    snapshot(ui_Now_Playing_Screen, "battery_usb");
+    snapshot(ui_Settings_Screen, "battery_usb_settings");
+    ui_battery_set(-1, false);
     lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
     ui_devices_set_chip_text("No active device");
     snapshot(ui_Now_Playing_Screen, "now_playing_idle");
