@@ -42,6 +42,8 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
 - `tools/`: host-side helpers. `sq_studio_prj/`: the SquareLine Studio project.
 - `docs/link.html`: static page, hosted on HTTPS, that Spotify redirects a phone to while an
   account is being linked. It sends the phone on to the knob.
+- `docs/user-guide.md`, `docs/console.md`: how to use the knob and its console. The pictures in
+  `docs/images/` are `tools/ui_snapshot.sh` renders; refresh them when a screen changes.
 
 ## Build
 
