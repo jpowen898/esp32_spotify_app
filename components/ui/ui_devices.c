@@ -7,34 +7,24 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "ui.h"
+#include "ui_list.h"
 
-#define SCREEN_FADE_MS 500
-#define ROW_WIDTH 360
-#define ROW_HEIGHT 50
-#define ROW_LABEL_WIDTH 280
-#define LIST_TOP_PAD 80 // keeps the title clear of the back button
-#define LIST_BOTTOM_PAD 60
 #define CHIP_HEIGHT 30
 #define CHIP_Y -85
 #define CHIP_MAX_TEXT_WIDTH 230
 #define MAIN_BUTTON_HEIGHT 70
-
-#define COLOR_ACTIVE 0x1DDA63
-#define COLOR_TEXT 0xB8D9CB
-#define COLOR_MUTED 0x808080
 
 lv_obj_t* ui_Devices_Screen    = NULL;
 lv_obj_t* ui_Devices_Container = NULL;
 lv_obj_t* ui_Play_On_Tv_Btn    = NULL;
 
 static ui_devices_callbacks_t s_callbacks;
+static ui_list_t              s_list;
 static lv_obj_t*              s_chip_label;
-static lv_obj_t*              s_empty_label;
-static int                    s_row_count;
 
 static void show_now_playing(void)
 {
-    lv_scr_load_anim(ui_Now_Playing_Screen, LV_SCR_LOAD_ANIM_FADE_ON, SCREEN_FADE_MS, 0, false);
+    ui_screen_show(ui_Now_Playing_Screen);
 }
 
 static void chip_clicked(lv_event_t* e)
@@ -43,7 +33,7 @@ static void chip_clicked(lv_event_t* e)
     if (s_callbacks.open_devices)
         s_callbacks.open_devices();
     lv_obj_scroll_to_y(ui_Devices_Container, 0, LV_ANIM_OFF);
-    lv_scr_load_anim(ui_Devices_Screen, LV_SCR_LOAD_ANIM_FADE_ON, SCREEN_FADE_MS, 0, false);
+    ui_screen_show(ui_Devices_Screen);
 }
 
 static void row_clicked(lv_event_t* e)
@@ -80,7 +70,7 @@ static void build_chip(void)
     lv_obj_set_style_pad_hor(chip, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_color(chip, lv_color_hex(0x3C3838), LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(chip, 150, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(chip, lv_color_hex(COLOR_MUTED), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_color(chip, lv_color_hex(UI_COLOR_MUTED), LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_event_cb(chip, chip_clicked, LV_EVENT_CLICKED, NULL);
 
     s_chip_label = lv_label_create(chip);
@@ -89,7 +79,7 @@ static void build_chip(void)
     lv_obj_set_height(s_chip_label, lv_font_get_line_height(&lv_font_montserrat_14));
     lv_obj_set_style_text_font(s_chip_label, &lv_font_montserrat_14,
                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(s_chip_label, lv_color_hex(COLOR_TEXT),
+    lv_obj_set_style_text_color(s_chip_label, lv_color_hex(UI_COLOR_TEXT),
                                 LV_PART_MAIN | LV_STATE_DEFAULT);
     ui_devices_set_chip_text("No active device");
 }
@@ -97,60 +87,10 @@ static void build_chip(void)
 /// Scrolling device list styled after the Playlists screen.
 static void build_devices_screen(void)
 {
-    ui_Devices_Screen = lv_obj_create(NULL);
-    lv_obj_clear_flag(ui_Devices_Screen, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(ui_Devices_Screen, lv_color_hex(0x000000),
-                              LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(ui_Devices_Screen, 255, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_img_src(ui_Devices_Screen, &ui_img_1151404881,
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_img_opa(ui_Devices_Screen, 50, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    ui_Devices_Container = lv_obj_create(ui_Devices_Screen);
-    lv_obj_remove_style_all(ui_Devices_Container);
-    lv_obj_set_size(ui_Devices_Container, 360, 360);
-    lv_obj_set_align(ui_Devices_Container, LV_ALIGN_CENTER);
-    lv_obj_set_flex_flow(ui_Devices_Container, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_flex_align(ui_Devices_Container, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER,
-                          LV_FLEX_ALIGN_CENTER);
-    lv_obj_set_style_pad_top(ui_Devices_Container, LIST_TOP_PAD, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_pad_bottom(ui_Devices_Container, LIST_BOTTOM_PAD,
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_clear_flag(ui_Devices_Container, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_set_scroll_dir(ui_Devices_Container, LV_DIR_VER);
-
-    lv_obj_t* title_panel = lv_obj_create(ui_Devices_Container);
-    lv_obj_set_size(title_panel, ROW_WIDTH, ROW_HEIGHT);
-    lv_obj_clear_flag(title_panel, LV_OBJ_FLAG_PRESS_LOCK | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(title_panel, lv_color_hex(COLOR_ACTIVE),
-                              LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(title_panel, 30, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_border_opa(title_panel, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    lv_obj_t* title = lv_label_create(title_panel);
-    lv_obj_set_align(title, LV_ALIGN_CENTER);
-    lv_label_set_text(title, "Devices");
-    lv_obj_set_style_text_font(title, &lv_font_montserrat_26, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    s_empty_label = lv_label_create(ui_Devices_Container);
-    lv_label_set_text(s_empty_label, "Looking for devices...");
-    lv_obj_set_style_pad_top(s_empty_label, 20, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_font(s_empty_label, &lv_font_montserrat_16,
-                               LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_text_color(s_empty_label, lv_color_hex(COLOR_MUTED),
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-
-    lv_obj_t* back = lv_btn_create(ui_Devices_Screen);
-    lv_obj_set_size(back, 50, 50);
-    lv_obj_align(back, LV_ALIGN_CENTER, 0, -130);
-    lv_obj_clear_flag(back, LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(back, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(back, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_img_src(back, &ui_img_arrow_back_40dp_e3e3e3_fill0_wght400_grad0_opsz40_png,
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(back, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_set_style_bg_opa(back, 255, LV_PART_MAIN | LV_STATE_PRESSED);
-    lv_obj_add_event_cb(back, back_clicked, LV_EVENT_CLICKED, NULL);
+    ui_list_create(&s_list, "Devices", back_clicked);
+    ui_list_set_note(&s_list, "Looking for devices...");
+    ui_Devices_Screen    = s_list.screen;
+    ui_Devices_Container = s_list.container;
 }
 
 /// Fourth main menu entry; the generated three are restacked to make room for it.
@@ -163,7 +103,7 @@ static void build_play_on_tv_button(void)
     lv_obj_set_style_bg_color(ui_Play_On_Tv_Btn, lv_color_hex(0xBDC3EB),
                               LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_bg_opa(ui_Play_On_Tv_Btn, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(ui_Play_On_Tv_Btn, lv_color_hex(COLOR_MUTED),
+    lv_obj_set_style_bg_color(ui_Play_On_Tv_Btn, lv_color_hex(UI_COLOR_MUTED),
                               LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_set_style_bg_opa(ui_Play_On_Tv_Btn, 150, LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_event_cb(ui_Play_On_Tv_Btn, play_on_tv_clicked, LV_EVENT_CLICKED, NULL);
@@ -171,7 +111,8 @@ static void build_play_on_tv_button(void)
     lv_obj_t* label = lv_label_create(ui_Play_On_Tv_Btn);
     lv_obj_set_align(label, LV_ALIGN_CENTER);
     lv_label_set_text(label, "Play on TV");
-    lv_obj_set_style_text_color(label, lv_color_hex(COLOR_TEXT), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_text_color(label, lv_color_hex(UI_COLOR_TEXT),
+                                LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_font(label, &lv_font_montserrat_40, LV_PART_MAIN | LV_STATE_DEFAULT);
 
     lv_obj_t* const buttons[] = {ui_Playlists_Btn, ui_Now_Playing_Btn, ui_Play_On_Tv_Btn,
@@ -204,46 +145,18 @@ void ui_devices_set_chip_text(const char* text)
 
 void ui_devices_set_rows(const ui_device_row_t* rows, int count)
 {
-    // Children 0 and 1 are the title and the empty-list note; everything after is a device row.
-    while (s_row_count > 0)
-    {
-        lv_obj_del(lv_obj_get_child(ui_Devices_Container, 1 + s_row_count));
-        s_row_count--;
-    }
-
+    char text[96];
+    ui_list_clear(&s_list);
     for (int i = 0; i < count; i++)
     {
-        lv_obj_t* panel = lv_obj_create(ui_Devices_Container);
-        lv_obj_set_size(panel, ROW_WIDTH, ROW_HEIGHT);
-        lv_obj_clear_flag(panel, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_set_style_bg_color(panel, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_opa(panel, 0, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_border_color(panel, lv_color_hex(0x413C3C),
-                                      LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_border_opa(panel, 150, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_bg_color(panel, lv_color_hex(0xFFFFFF), LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_set_style_bg_opa(panel, 150, LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_add_event_cb(panel, row_clicked, LV_EVENT_CLICKED, (void*) (intptr_t) i);
-
-        const char* icon = rows[i].active   ? LV_SYMBOL_VOLUME_MAX "  "
-                           : rows[i].asleep ? LV_SYMBOL_POWER "  "
-                                            : "";
-        uint32_t color = rows[i].active ? COLOR_ACTIVE : rows[i].asleep ? COLOR_MUTED : COLOR_TEXT;
-
-        lv_obj_t* label = lv_label_create(panel);
-        lv_obj_set_align(label, LV_ALIGN_CENTER);
-        lv_obj_set_size(label, ROW_LABEL_WIDTH, lv_font_get_line_height(&lv_font_montserrat_20));
-        lv_label_set_long_mode(label, LV_LABEL_LONG_DOT);
-        lv_label_set_text_fmt(label, "%s%s", icon, rows[i].name);
-        lv_obj_set_style_text_align(label, LV_TEXT_ALIGN_CENTER, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_text_font(label, &lv_font_montserrat_20, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_set_style_text_color(label, lv_color_hex(color), LV_PART_MAIN | LV_STATE_DEFAULT);
+        const char* icon  = rows[i].active   ? LV_SYMBOL_VOLUME_MAX "  "
+                            : rows[i].asleep ? LV_SYMBOL_POWER "  "
+                                             : "";
+        uint32_t    color = rows[i].active   ? UI_COLOR_ACCENT
+                            : rows[i].asleep ? UI_COLOR_MUTED
+                                             : UI_COLOR_TEXT;
+        snprintf(text, sizeof(text), "%s%s", icon, rows[i].name);
+        ui_list_add_row(&s_list, text, color, row_clicked, (void*) (intptr_t) i);
     }
-    s_row_count = count;
-
-    lv_label_set_text(s_empty_label, "No devices found");
-    if (count > 0)
-        lv_obj_add_flag(s_empty_label, LV_OBJ_FLAG_HIDDEN);
-    else
-        lv_obj_clear_flag(s_empty_label, LV_OBJ_FLAG_HIDDEN);
+    ui_list_set_note(&s_list, count > 0 ? NULL : "No devices found");
 }

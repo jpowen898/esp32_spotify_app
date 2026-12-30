@@ -12,6 +12,7 @@
 #include "lvgl.h"
 #include "ui.h"
 #include "ui_devices.h"
+#include "ui_wifi.h"
 
 #define RES 360
 #define OUTSIDE_PANEL_GRAY 70
@@ -90,6 +91,8 @@ int main(int argc, char** argv)
     ui_init();
     const ui_devices_callbacks_t callbacks = {0};
     ui_devices_init(&callbacks);
+    const ui_wifi_callbacks_t wifi_callbacks = {0};
+    ui_wifi_init(&wifi_callbacks);
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
     lv_label_set_text(ui_Artist_Label, "M83");
@@ -110,7 +113,7 @@ int main(int argc, char** argv)
     snapshot(ui_Devices_Screen, "devices_loading");
     const ui_device_row_t rows[] = {
         {"Kitchen Speaker", true, false},
-        {"Parker's Phone", false, false},
+        {"Phone", false, false},
         {"Living Room TV", false, true},
         {"Office Laptop", false, false},
         {"A Device With A Very Long Name Indeed", false, false},
@@ -125,5 +128,33 @@ int main(int argc, char** argv)
     snapshot(ui_Devices_Screen, "devices_many_scrolled");
     ui_devices_set_rows(NULL, 0);
     snapshot(ui_Devices_Screen, "devices_empty");
+
+    snapshot(ui_Settings_Screen, "settings_offline");
+    snapshot(ui_Wifi_Screen, "wifi_searching");
+    const ui_wifi_network_t networks[] = {
+        {"Home Network", true, true},        {"Home Network 5G", true, false},
+        {"Coffee Shop Guest", false, false}, {"A Network Name That Is 32 Chars!", true, false},
+        {"Neighbour", true, false},
+    };
+    ui_wifi_set_status("Home Network", "Connected to Home Network");
+    ui_wifi_set_networks(networks, 5, false);
+    snapshot(ui_Settings_Screen, "settings");
+    snapshot(ui_Wifi_Screen, "wifi");
+    lv_obj_scroll_to_y(ui_Wifi_Container, 1000, LV_ANIM_OFF);
+    snapshot(ui_Wifi_Screen, "wifi_scrolled");
+    ui_wifi_set_status("Not connected", "Could not join Neighbour. Check the password.");
+    ui_wifi_set_networks(NULL, 0, false);
+    snapshot(ui_Wifi_Screen, "wifi_failed_empty");
+
+    ui_wifi_ask_password("Home Network 5G");
+    snapshot(ui_Wifi_Password_Screen, "wifi_password_empty");
+    lv_textarea_set_text(lv_obj_get_child(ui_Wifi_Password_Screen, 1), "correct horse 42!");
+    snapshot(ui_Wifi_Password_Screen, "wifi_password_typed");
+    lv_keyboard_set_mode(lv_obj_get_child(ui_Wifi_Password_Screen, 2), LV_KEYBOARD_MODE_TEXT_UPPER);
+    snapshot(ui_Wifi_Password_Screen, "wifi_password_upper");
+    lv_keyboard_set_mode(lv_obj_get_child(ui_Wifi_Password_Screen, 2), LV_KEYBOARD_MODE_SPECIAL);
+    snapshot(ui_Wifi_Password_Screen, "wifi_password_digits");
+    lv_keyboard_set_mode(lv_obj_get_child(ui_Wifi_Password_Screen, 2), LV_KEYBOARD_MODE_USER_1);
+    snapshot(ui_Wifi_Password_Screen, "wifi_password_symbols");
     return 0;
 }

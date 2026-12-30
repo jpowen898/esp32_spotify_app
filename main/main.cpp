@@ -20,6 +20,7 @@
 #include "user_encoder_bsp.h"
 #include "ui.h"
 #include "ui_devices.h"
+#include "ui_wifi.h"
 #include "display_init.h"
 
 #include "ParamMgr.h"
@@ -131,26 +132,87 @@ static void  ui_update_task(void* arg)
             prev_wifi_connected = false;
         }
 
-        // Apply scoll from encoder
-        lv_obj_t* act_scr = lv_scr_act();
-        if (scroll_accumulator != 0)
-        {
-            int scroll_amount  = scroll_accumulator.load();
-            scroll_accumulator = 0;
-
-            if (act_scr == ui_Playlists_Screen)
-                lv_obj_scroll_by(ui_Playlists_Container, 0, scroll_amount, LV_ANIM_ON);
-            else if (act_scr == ui_PlayList_Screen)
-                lv_obj_scroll_by(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
-            else if (act_scr == ui_Queue_Screen)
-                lv_obj_scroll_by(ui_Queue_Container, 0, scroll_amount, LV_ANIM_ON);
-            else if (act_scr == ui_Devices_Screen)
-                lv_obj_scroll_by_bounded(ui_Devices_Container, 0, scroll_amount, LV_ANIM_ON);
-        }
-
         ui_lvgl_unlock();
         vTaskDelay(50 / portTICK_PERIOD_MS);
     }
+}
+
+/// Whether the encoder scrolls a list on this screen.
+static bool is_list_screen(lv_obj_t* screen)
+{
+    return screen == ui_Playlists_Screen || screen == ui_PlayList_Screen ||
+           screen == ui_Queue_Screen || screen == ui_Devices_Screen || screen == ui_Wifi_Screen;
+}
+
+/// Scroll the list on screen by what the encoder has turned since the last call.
+static void apply_encoder_scroll()
+{
+    const int scroll_amount = scroll_accumulator.exchange(0);
+    if (scroll_amount == 0)
+        return;
+
+    lv_obj_t* act_scr = lv_scr_act();
+    if (act_scr == ui_Playlists_Screen)
+        lv_obj_scroll_by(ui_Playlists_Container, 0, scroll_amount, LV_ANIM_ON);
+    else if (act_scr == ui_PlayList_Screen)
+        lv_obj_scroll_by(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
+    else if (act_scr == ui_Queue_Screen)
+        lv_obj_scroll_by(ui_Queue_Container, 0, scroll_amount, LV_ANIM_ON);
+    else if (act_scr == ui_Devices_Screen)
+        lv_obj_scroll_by_bounded(ui_Devices_Container, 0, scroll_amount, LV_ANIM_ON);
+    else if (act_scr == ui_Wifi_Screen)
+        lv_obj_scroll_by_bounded(ui_Wifi_Container, 0, scroll_amount, LV_ANIM_ON);
+}
+
+/// Put the Wi-Fi state and the scan results on the Wi-Fi settings screen.
+static void show_wifi_state()
+{
+    espwifi_status_t status;
+    espwifi_get_status(&status);
+    const std::string ssid = status.ssid;
+
+    std::string summary = "Not connected";
+    std::string detail  = summary;
+    if (status.state == ESPWIFI_CONNECTED)
+    {
+        summary = ssid;
+        detail  = "Connected to " + ssid;
+    }
+    else if (status.state == ESPWIFI_CONNECTING)
+    {
+        summary = "Connecting...";
+        detail  = "Connecting to " + ssid + "...";
+    }
+    else if (status.state == ESPWIFI_FAILED)
+    {
+        detail = "Could not join " + ssid + (status.wrong_password ? ". Check the password." : ".");
+    }
+    ui_wifi_set_status(summary.c_str(), detail.c_str());
+
+    espwifi_network_t networks[ESPWIFI_MAX_NETWORKS];
+    ui_wifi_network_t rows[ESPWIFI_MAX_NETWORKS];
+    const int         count = espwifi_get_networks(networks, ESPWIFI_MAX_NETWORKS);
+    for (int i = 0; i < count; i++)
+    {
+        rows[i].ssid      = networks[i].ssid;
+        rows[i].secured   = networks[i].secured;
+        rows[i].connected = status.state == ESPWIFI_CONNECTED && ssid == networks[i].ssid;
+    }
+    ui_wifi_set_networks(rows, count, status.scanning);
+}
+
+/// LVGL timer, so it runs with the LVGL lock held and also before Wi-Fi is up: applies encoder
+/// scrolling and keeps the settings screens current.
+static void ui_poll_timer_cb(lv_timer_t* timer)
+{
+    static uint32_t wifi_change_seen = UINT32_MAX;
+    const uint32_t  wifi_change      = espwifi_change_count();
+    if (wifi_change != wifi_change_seen)
+    {
+        wifi_change_seen = wifi_change;
+        show_wifi_state();
+    }
+    apply_encoder_scroll();
 }
 
 static void ui_play_pause_cb(lv_event_t* e)
@@ -210,6 +272,11 @@ static void ui_play_on_tv_cb(void)
     sp.playOnTv();
 }
 
+static void ui_wifi_connect_cb(const char* ssid, const char* password)
+{
+    espwifi_connect(ssid, password);
+}
+
 static void ui_arc_cb(lv_event_t* e)
 {
     lv_event_code_t code      = lv_event_get_code(e);
@@ -251,8 +318,7 @@ static void user_encoder_loop_task(void* arg)
             {
                 sp.changeVolume(-2);
             }
-            else if (act_scr == ui_Playlists_Screen || act_scr == ui_PlayList_Screen ||
-                     act_scr == ui_Queue_Screen || act_scr == ui_Devices_Screen)
+            else if (is_list_screen(act_scr))
             {
                 scroll_accumulator += 50;
             }
@@ -266,8 +332,7 @@ static void user_encoder_loop_task(void* arg)
             {
                 sp.changeVolume(2);
             }
-            else if (act_scr == ui_Playlists_Screen || act_scr == ui_PlayList_Screen ||
-                     act_scr == ui_Queue_Screen || act_scr == ui_Devices_Screen)
+            else if (is_list_screen(act_scr))
             {
                 scroll_accumulator -= 50;
             }
@@ -299,6 +364,14 @@ extern "C" void app_main(void)
         .play_on_tv    = ui_play_on_tv_cb,
     };
     ui_devices_init(&device_callbacks);
+
+    // add the Wi-Fi entry to the Settings screen
+    static const ui_wifi_callbacks_t wifi_callbacks = {
+        .scan    = espwifi_scan,
+        .connect = ui_wifi_connect_cb,
+    };
+    ui_wifi_init(&wifi_callbacks);
+    lv_timer_create(ui_poll_timer_cb, 50, NULL);
 
     // adjust all scrollable containers to start at top
     lv_obj_scroll_by(ui_Playlists_Container, 0, -100, LV_ANIM_OFF);

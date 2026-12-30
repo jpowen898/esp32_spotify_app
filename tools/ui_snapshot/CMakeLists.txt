@@ -8,7 +8,9 @@ set(LVGL ${ROOT}/managed_components/lvgl__lvgl)
 file(GLOB_RECURSE LVGL_SRCS ${LVGL}/src/*.c)
 file(GLOB_RECURSE UI_SRCS ${ROOT}/components/ui/generated/*.c)
 
-add_executable(ui_snapshot main.c ${ROOT}/components/ui/ui_devices.c ${UI_SRCS} ${LVGL_SRCS})
+file(GLOB HAND_WRITTEN_SRCS ${ROOT}/components/ui/ui_*.c)
+
+add_executable(ui_snapshot main.c ${HAND_WRITTEN_SRCS} ${UI_SRCS} ${LVGL_SRCS})
 target_include_directories(ui_snapshot PRIVATE
     ${LVGL}
     ${ROOT}/components/ui

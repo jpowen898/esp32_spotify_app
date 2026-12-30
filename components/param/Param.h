@@ -81,7 +81,10 @@ private:
 /********************** std::string parameter template functions **********************/
 template <> inline esp_err_t params::Param<std::string>::save()
 {
-    return NvsMgr::getInstance().set(m_paramName.c_str(), (void*) &m_param.at(0), m_param.length());
+    // NVS cannot hold an empty value, so an empty string is stored as no entry at all
+    if (m_param.empty())
+        return NvsMgr::getInstance().erase(m_paramName.c_str());
+    return NvsMgr::getInstance().set(m_paramName.c_str(), m_param.data(), m_param.length());
 }
 template <> inline esp_err_t params::Param<std::string>::getFromNvs()
 {
@@ -166,7 +169,10 @@ template <> inline std::string params::Param<password>::toString() const
 }
 template <> inline esp_err_t params::Param<password>::save()
 {
-    return NvsMgr::getInstance().set(m_paramName.c_str(), (void*) &m_param.at(0), m_param.length());
+    // NVS cannot hold an empty value, so an empty password is stored as no entry at all
+    if (m_param.empty())
+        return NvsMgr::getInstance().erase(m_paramName.c_str());
+    return NvsMgr::getInstance().set(m_paramName.c_str(), m_param.data(), m_param.length());
 }
 template <> inline esp_err_t params::Param<password>::getFromNvs()
 {
