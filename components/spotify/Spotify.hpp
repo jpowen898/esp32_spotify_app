@@ -340,7 +340,9 @@ public:
     bool playOpenPlaylist(bool shuffle);
 
     /**
-     * @brief Add the first loaded songs of the open playlist to the queue. UI lock held.
+     * @brief Add the first loaded songs of the open playlist to the queue, one action per song
+     * behind any other action. UI lock held.
+     * @return false while an earlier call is still adding songs
      */
     bool queueOpenPlaylist();
 
@@ -556,6 +558,7 @@ private:
         std::string name;
         std::string artist;
         std::string uri;
+        int         position = -1; ///< Index in a playlist, counting removed tracks; -1 elsewhere
     };
     ///< Playlist rows in screen order; written by the Spotify task under the UI lock
     std::vector<PlaylistInfo> m_playlists;
@@ -575,6 +578,7 @@ private:
     std::vector<SongInfo> m_songs;
     int                   m_songsNextOffset = 0; ///< API offset of the next page
     bool                  m_songsMore       = false;
+    std::atomic<bool>     m_queueingSongs{false};     ///< QueueSongs actions are adding a playlist
     std::atomic<uint32_t> m_songsGeneration{0};       ///< Bumped each time a playlist is opened
     uint32_t              m_songsRetryGeneration = 0; ///< Playlist the retry state belongs to
     int                   m_songsRetries         = 0;
@@ -592,6 +596,8 @@ private:
     void retryFailedPages();
     /// Play the loaded songs from row on as a plain track list, for a list with no context.
     bool playSongList(int row);
+    /// Play a song of the open playlist in its context, by position where it has one.
+    bool playInOpenPlaylist(const SongInfo& song);
     void notePlaylistUsed(const std::string& context_uri);
 
     AlbumArt m_nextAlbumArt; ///< Album art for the next track (pre-loaded for caching)
@@ -789,6 +795,7 @@ private:
         ApiGet,                 ///< GET a Web API path and log the reply (console)
         GetUserInfo,            ///< Get user information
         AddToQueue,             ///< Add a track to the playback queue
+        QueueSongs,             ///< Add the first of a list of tracks to the queue, then the rest
         GetDevices,             ///< Get the available playback devices
         TransferPlayback,       ///< Move playback to another device
         PlayOnTv,               ///< Start playing on the TV, waking it if needed
@@ -823,6 +830,7 @@ private:
         std::string       str_param;       ///< String parameter (used for repeat mode, etc.)
         std::string       context_uri;     ///< Context URI for play action
         std::string       song_uri;        ///< Song URI for play action
+        int               position = -1;   ///< Play action: track index in context_uri, or -1
         int               int_param;       ///< Integer parameter (used for volume level, etc.)
         int               int_param2;      ///< Integer parameter (used for volume level, etc.)
         bool              verbose = false; ///< Whether to log detailed action information
@@ -871,6 +879,8 @@ private:
                     return "GetUserInfo";
                 case SpotifyActionType::AddToQueue:
                     return "AddToQueue";
+                case SpotifyActionType::QueueSongs:
+                    return "QueueSongs";
                 case SpotifyActionType::GetDevices:
                     return "GetDevices";
                 case SpotifyActionType::TransferPlayback:

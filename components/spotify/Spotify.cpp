@@ -344,6 +344,12 @@ void Spotify::task()
                         }
                         body = {{"uris", uris}};
                     }
+                    else if (action->position >= 0)
+                    {
+                        body = {{"context_uri", action->context_uri},
+                                {"offset", {{"position", action->position}}},
+                                {"position_ms", 0}};
+                    }
                     else if (action->song_uri == "*")
                     {
                         body = {{"context_uri", action->context_uri}, {"position_ms", 0}};
@@ -733,6 +739,36 @@ void Spotify::task()
                     if (resp && resp->contains("error") == false)
                     {
                         ESP_LOGI(TAG, "Added to queue: %s", action->str_param.c_str());
+                    }
+                }
+                break;
+
+                case SpotifyActionType::QueueSongs:
+                {
+                    // str_param holds track URIs separated by spaces. Each action adds one and
+                    // queues the rest behind whatever the user asked for meanwhile.
+                    const size_t      space = action->str_param.find(' ');
+                    const std::string uri   = action->str_param.substr(0, space);
+                    auto       resp  = m_spotifyClient.post("me/player/queue?uri=" + uri, "", true);
+                    const bool added = m_spotifyClient.lastStatusCode() / 100 == 2 &&
+                                       !(resp && resp->contains("error"));
+                    SpotifyAction* rest = nullptr;
+                    if (!added)
+                    {
+                        ESP_LOGW(TAG, "Could not queue %s (HTTP %d); stopped adding the playlist",
+                                 uri.c_str(), m_spotifyClient.lastStatusCode());
+                    }
+                    else if (space != std::string::npos)
+                    {
+                        rest            = new SpotifyAction{SpotifyActionType::QueueSongs, false};
+                        rest->str_param = action->str_param.substr(space + 1);
+                        if (!queueAction(rest))
+                            rest = nullptr; // queueAction deletes it
+                    }
+                    if (!rest)
+                    {
+                        m_queueingSongs = false;
+                        requestQueue();
                     }
                 }
                 break;
@@ -1537,8 +1573,20 @@ bool Spotify::playSong(int row)
     if (m_activePlaylistId.empty())
         playSongList(row);
     else
-        play(m_songs[row].uri, m_activePlaylistId);
+        playInOpenPlaylist(m_songs[row]);
     return requestQueue();
+}
+bool Spotify::playInOpenPlaylist(const SongInfo& song)
+{
+    if (song.position < 0)
+        return play(song.uri, m_activePlaylistId);
+    // A URI offset would start the first copy of a song the playlist holds twice.
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::Play, m_verbose};
+    action->context_uri   = m_activePlaylistId;
+    action->position      = song.position;
+    QUEUE_ACTION(action);
+    updateCurrentlyPlaying();
+    return updatePlaybackState();
 }
 bool Spotify::playSongList(int row)
 {
@@ -1558,7 +1606,7 @@ bool Spotify::playOpenPlaylist(bool shuffle)
     if (m_activePlaylistId.empty())
         playSongList(0);
     else if (shuffle && !m_songs.empty())
-        play(m_songs[esp_random() % m_songs.size()].uri, m_activePlaylistId);
+        playInOpenPlaylist(m_songs[esp_random() % m_songs.size()]);
     else
         play(shuffle ? "*" : "0", m_activePlaylistId);
     requestQueue();
@@ -1566,9 +1614,15 @@ bool Spotify::playOpenPlaylist(bool shuffle)
 }
 bool Spotify::queueOpenPlaylist()
 {
+    if (m_songs.empty() || m_queueingSongs.exchange(true))
+        return false;
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::QueueSongs, m_verbose};
     for (size_t i = 0; i < m_songs.size() && i < static_cast<size_t>(QUEUE_ALL_MAX); i++)
-        addToQueue(m_songs[i].uri);
-    return requestQueue();
+        action->str_param += (action->str_param.empty() ? "" : " ") + m_songs[i].uri;
+    if (queueAction(action))
+        return true;
+    m_queueingSongs = false;
+    return false;
 }
 bool Spotify::queueSong(int row)
 {
@@ -1614,7 +1668,13 @@ void Spotify::fetchRecentContexts()
     }
     else
     {
-        ESP_LOGW(TAG, "No recently played tracks; playlists stay in library order");
+        ESP_LOGW(TAG, "No recently played tracks; playlists keep their last order");
+    }
+    // Playlists used earlier this session stay behind the ones the API still lists.
+    for (const std::string& uri : m_recentContexts)
+    {
+        if (std::find(recent.begin(), recent.end(), uri) == recent.end())
+            recent.push_back(uri);
     }
     m_recentContexts = std::move(recent);
 }
@@ -1798,6 +1858,8 @@ void Spotify::fetchSongsPage(uint32_t generation)
     else
         path = "playlists/" + id + "/items?" + page + "&fields=" + SONG_FIELDS;
 
+    const bool inPlaylist = id != LIKED_SONGS_ID && id != RECENTLY_PLAYED_ID;
+
     auto resp = m_spotifyClient.get(path);
     if (!resp || !resp->is_object() || resp->contains("error"))
     {
@@ -1824,7 +1886,7 @@ void Spotify::fetchSongsPage(uint32_t generation)
             if (!track)
                 continue;
             SongInfo song{jsonString(*track, "name"), trackArtist(*track),
-                          jsonString(*track, "uri")};
+                          jsonString(*track, "uri"), inPlaylist ? offset + count - 1 : -1};
             // market=from_token can swap in a playable copy; the context lists the original.
             auto linked = track->find("linked_from");
             if (linked != track->end() && !jsonString(*linked, "uri").empty())
