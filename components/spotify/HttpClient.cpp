@@ -9,6 +9,20 @@ const int     TIMEOUT_MS        = 10000;
 const int     REUSED_TIMEOUT_MS = 5000; ///< A kept connection that is this slow is likely dead
 const int     TX_BUFFER_SIZE    = 1024; ///< Fits a request line and headers with a bearer token
 const int64_t IDLE_REUSE_US     = 30 * 1000 * 1000; ///< Older idle connections are not trusted
+const int64_t STALE_IDLE_US     = 3 * 1000 * 1000;  ///< Idle this long, a close is likely stale
+
+/// Whether sending the request twice leaves the same result. A PUT sets absolute values, except
+/// that resuming playback at a position would jump back by the time lost.
+bool isIdempotent(esp_http_client_method_t method, const std::string& url)
+{
+    if (method == HTTP_METHOD_GET)
+        return true;
+    if (method != HTTP_METHOD_PUT)
+        return false;
+    const size_t query = url.find('?');
+    const size_t len   = query == std::string::npos ? url.size() : query;
+    return !(len >= 5 && url.compare(len - 5, 5, "/play") == 0);
+}
 
 /// "scheme://host[:port]" of a URL, which decides whether a kept connection can serve it.
 std::string hostOf(const std::string& url)
@@ -228,7 +242,7 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
                               const std::string& body, const std::string& user,
                               const std::string& password, bool ignore_response)
 {
-    std::lock_guard<std::mutex> lock(m_mutex); // the console task can call in too
+    std::lock_guard<std::mutex> lock(m_mutex);
     m_lastStatusCode = 0;
     m_retryAfter.clear();
     if (method != HTTP_METHOD_POST && method != HTTP_METHOD_PUT && method != HTTP_METHOD_GET)
@@ -272,15 +286,18 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
             }
         }
 
-        // Retrying is safe while the request cannot have reached the server whole, or when the
-        // server closed the connection instead of answering. After a timeout only a GET is
-        // retried, since Spotify may already have acted on a POST or PUT.
-        bool      retryable = true;
-        esp_err_t err       = esp_http_client_open(client, body.length());
+        // A request that did not go out whole is safe to retry. Once it did, Spotify may have
+        // acted on it: an idempotent request is retried anyway, any other only when the kept
+        // connection had sat idle before it closed, which points to a stale connection rather
+        // than a lost answer.
+        const bool wasIdle   = reused && esp_timer_get_time() - m_lastUsedUs > STALE_IDLE_US;
+        bool       retryable = true;
+        esp_err_t  err       = esp_http_client_open(client, body.length());
         if (err == ESP_OK && !body.empty() &&
-            esp_http_client_write(client, body.c_str(), body.length()) < 0)
+            esp_http_client_write(client, body.c_str(), body.length()) !=
+                static_cast<int>(body.length()))
         {
-            err = ESP_FAIL;
+            err = ESP_FAIL; // a write timeout returns 0 or a short count
         }
         if (err == ESP_OK)
         {
@@ -288,7 +305,7 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
             if (content_length < 0)
             {
                 err       = content_length == -ESP_ERR_HTTP_EAGAIN ? ESP_ERR_TIMEOUT : ESP_FAIL;
-                retryable = err != ESP_ERR_TIMEOUT || method == HTTP_METHOD_GET;
+                retryable = isIdempotent(method, url) || (err != ESP_ERR_TIMEOUT && wasIdle);
             }
         }
         if (err == ESP_OK)
