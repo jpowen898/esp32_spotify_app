@@ -32,7 +32,8 @@ public:
     std::string song_name;
     std::string artist_name;
     std::string song_uri;
-    std::string album_art_url; ///< URL of the album art for this song
+    std::string album_art_url;   ///< URL of the album art for this song
+    int         duration_ms = 0; ///< Length of the song
     lv_obj_t*   queue_item_pannel;
     lv_obj_t*   labels_container;
     lv_obj_t*   song_label;

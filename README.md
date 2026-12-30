@@ -243,6 +243,8 @@ I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
   - List the linked accounts `spotify users`
   - Switch to an account `spotify user <number>`, forget one `spotify removeUser <number>`
   - Start or stop serving the account link page `spotify link`, `spotify linkStop`
+  - Turn on or off showing the next queued song the moment a song ends `spotify guess` (on at boot). The knob then asks Spotify a second
+    later and corrects the screen if something else plays. `track` log lines show each change and how long Spotify took to confirm it.
 - Cast volume `cast status`, `cast up`, `cast down`. Shows the state of the connection to the `volume_ip` receiver, or steps its volume by one knob detent.
 - Param Console Command
   - List all parameters `param list`

@@ -55,6 +55,12 @@ const int      TRANSFER_CHECK_PERIOD_MS = 1000;
 const uint32_t STATUS_HOLD_MS           = 6000; ///< How long a failure stays on the device chip
 const char*    LINK_PROMPT              = "Scan with a phone on this Wi-Fi";
 
+const char*    TRACK_TAG          = "track"; ///< Log tag for track changes, with their timings
+const uint32_t POLL_PERIOD_MS     = 2000;    ///< Playing track poll period while nothing happens
+const uint32_t CONFIRM_DELAY_MS   = 1000;    ///< Wait after a guessed change before asking Spotify
+const uint32_t GUESS_GRACE_MS     = 6000;    ///< How long Spotify may still report the old track
+const int      TRACK_END_SLACK_MS = 3000;    ///< Old track this near its end has not moved on yet
+
 // Typed lookups that tolerate missing or mistyped fields (JSON exceptions are disabled).
 std::string jsonString(const json& obj, const char* key)
 {
@@ -70,6 +76,60 @@ bool jsonBool(const json& obj, const char* key)
         return false;
     auto it = obj.find(key);
     return it != obj.end() && it->is_boolean() && it->get<bool>();
+}
+
+int jsonInt(const json& obj, const char* key, int fallback = 0)
+{
+    if (!obj.is_object())
+        return fallback;
+    auto it = obj.find(key);
+    return (it != obj.end() && it->is_number()) ? it->get<int>() : fallback;
+}
+
+const json* jsonChild(const json& obj, const char* key)
+{
+    if (!obj.is_object())
+        return nullptr;
+    auto it = obj.find(key);
+    return it != obj.end() ? &*it : nullptr;
+}
+
+/// URL of the first image that fits the 360x360 screen, else of the first image.
+std::string pickImageUrl(const json* images)
+{
+    if (!images || !images->is_array() || images->empty())
+        return "";
+    for (const auto& img : *images)
+    {
+        int width  = jsonInt(img, "width");
+        int height = jsonInt(img, "height");
+        if (width > 0 && width <= 360 && height > 0 && height <= 360)
+            return jsonString(img, "url");
+    }
+    return jsonString((*images)[0], "url");
+}
+
+/// Read a track, or a podcast episode, from a Web API item object.
+Spotify::TrackInfo parseTrack(const json& item)
+{
+    Spotify::TrackInfo track;
+    track.name          = jsonString(item, "name");
+    track.track_uri     = jsonString(item, "uri");
+    track.duration_ms   = jsonInt(item, "duration_ms");
+    const json* artists = jsonChild(item, "artists");
+    if (artists && artists->is_array() && !artists->empty())
+        track.artist = jsonString((*artists)[0], "name");
+    if (const json* album = jsonChild(item, "album"))
+    {
+        track.album   = jsonString(*album, "name");
+        track.art_url = pickImageUrl(jsonChild(*album, "images"));
+    }
+    else if (const json* show = jsonChild(item, "show"))
+    {
+        track.artist  = jsonString(*show, "name");
+        track.art_url = pickImageUrl(jsonChild(item, "images"));
+    }
+    return track;
 }
 
 bool equalsIgnoreCase(const std::string& a, const std::string& b)
@@ -279,7 +339,7 @@ void Spotify::task()
         {
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
-        else if (xQueueReceive(m_actionQueue, &action, pdMS_TO_TICKS(2000)) == pdPASS)
+        else if (xQueueReceive(m_actionQueue, &action, pdMS_TO_TICKS(msUntilPoll())) == pdPASS)
         {
             esp_log_level_t previous_level = esp_log_level_get(TAG);
             if (action->verbose)
@@ -338,7 +398,11 @@ void Spotify::task()
                 case SpotifyActionType::Next:
                 {
                     m_spotifyClient.post("me/player/next", "", true);
-                    updateCurrentlyPlaying();
+                    const int code = m_spotifyClient.lastStatusCode();
+                    if (code < 200 || code >= 300 || !guessNextTrack(true))
+                    {
+                        updateCurrentlyPlaying();
+                    }
                 }
                 break;
 
@@ -356,7 +420,8 @@ void Spotify::task()
                                                     "", true);
                     if (resp && resp->contains("error") == false)
                     {
-                        m_currentlyPlayingInfo.progress_ms = action->int_param;
+                        m_currentlyPlayingInfo.progress_ms  = action->int_param;
+                        m_currentlyPlayingInfo.timestamp_ms = getCurrentTimestampMs();
                     }
                 }
                 break;
@@ -387,6 +452,7 @@ void Spotify::task()
                             std::string(m_playbackState.shuffle_state ? "false" : "true"),
                         "", true);
                     updatePlaybackState();
+                    requestQueue(); // shuffling reorders what plays next
                 }
                 break;
 
@@ -408,104 +474,19 @@ void Spotify::task()
                     auto resp = m_spotifyClient.get("me/player/currently-playing");
                     if (resp)
                     {
-                        if (resp->contains("error"))
+                        if (const json* error = jsonChild(*resp, "error"))
                         {
                             ESP_LOGE(TAG, "Error getting currently playing: %s",
-                                     (*resp)["error"]["message"].get<std::string>().c_str());
-                            break;
+                                     jsonString(*error, "message").c_str());
                         }
-                        else if (resp->is_null() || resp->empty())
+                        else if (resp->is_object() && !resp->empty())
+                        {
+                            applyCurrentlyPlaying(*resp);
+                        }
+                        else
                         {
                             ESP_LOGI(TAG, "No track is currently playing");
-                            break;
                         }
-
-                        if (resp->contains("item"))
-                        {
-                            if ((*resp)["item"].contains("name"))
-                            {
-                                m_currentlyPlayingInfo.currentTrack.name =
-                                    std::string((*resp)["item"]["name"]);
-                            }
-                            if ((*resp)["item"].contains("artists") &&
-                                (*resp)["item"]["artists"].is_array() &&
-                                !(*resp)["item"]["artists"].empty())
-                            {
-                                if ((*resp)["item"]["artists"][0].contains("name"))
-                                {
-                                    m_currentlyPlayingInfo.currentTrack.artist =
-                                        std::string((*resp)["item"]["artists"][0]["name"]);
-                                }
-                            }
-                            if ((*resp)["item"].contains("album"))
-                            {
-                                if ((*resp)["item"]["album"].contains("name"))
-                                {
-                                    m_currentlyPlayingInfo.currentTrack.album =
-                                        std::string((*resp)["item"]["album"]["name"]);
-                                }
-                                if ((*resp)["item"]["album"].contains("images") &&
-                                    (*resp)["item"]["album"]["images"].is_array() &&
-                                    !(*resp)["item"]["album"]["images"].empty())
-                                {
-                                    for (auto& img : (*resp)["item"]["album"]["images"])
-                                    {
-                                        if (img["width"] < 360 && img["height"] < 360)
-                                        {
-                                            // Get the first image (usually the largest)
-                                            m_currentlyPlayingInfo.album_art.url =
-                                                std::string(img["url"]);
-
-                                            break;
-                                        }
-                                    }
-                                }
-                            }
-                            if ((*resp)["item"].contains("duration_ms"))
-                            {
-                                m_currentlyPlayingInfo.currentTrack.duration_ms =
-                                    (*resp)["item"]["duration_ms"];
-                            }
-                            if ((*resp)["item"].contains("uri"))
-                            {
-                                // New track started playing, handle album art
-                                if (m_currentlyPlayingInfo.currentTrack.track_uri !=
-                                    std::string((*resp)["item"]["uri"]))
-                                {
-                                    requestQueue();
-
-                                    // Switch to pre-loaded next album art or get current
-                                    if (m_nextAlbumArt.isValid() &&
-                                        m_nextAlbumArt.url == m_currentlyPlayingInfo.album_art.url)
-                                    {
-                                        switchToNextAlbumArt();
-                                    }
-                                    else
-                                    {
-                                        getCurrentAlbumArt();
-                                    }
-                                }
-                                m_currentlyPlayingInfo.currentTrack.track_uri =
-                                    std::string((*resp)["item"]["uri"]);
-                            }
-
-                            if (resp->contains("progress_ms"))
-                            {
-                                m_currentlyPlayingInfo.progress_ms  = (*resp)["progress_ms"];
-                                m_currentlyPlayingInfo.timestamp_ms = getCurrentTimestampMs();
-                            }
-                        }
-
-                        if (resp->contains("context"))
-                        {
-                            if ((*resp)["context"].contains("uri"))
-                            {
-                                m_currentlyPlayingInfo.context_uri =
-                                    std::string((*resp)["context"]["uri"]);
-                            }
-                        }
-                        ESP_LOGI(TAG, "Updated currently playing: %s",
-                                 m_currentlyPlayingInfo.toString().c_str());
                     }
                     else if (m_spotifyClient.lastStatusCode() != 204)
                     {
@@ -543,41 +524,11 @@ void Spotify::task()
                                     if (item.contains("available_markets"))
                                         item.erase("available_markets");
 
-                                    std::string artist_name =
-                                        item["artists"][0]["name"].get<std::string>();
-                                    std::string song_name = item["name"].get<std::string>();
-                                    std::string uri       = item["uri"].get<std::string>();
-
-                                    // Extract album art URL
-                                    std::string album_art_url;
-                                    if (item.contains("album") &&
-                                        item["album"].contains("images") &&
-                                        item["album"]["images"].is_array() &&
-                                        !item["album"]["images"].empty())
-                                    {
-                                        // Find a suitable size image (preferably < 360px)
-                                        for (auto& img : item["album"]["images"])
-                                        {
-                                            if (img.contains("width") && img.contains("height") &&
-                                                img.contains("url"))
-                                            {
-                                                int width  = img["width"];
-                                                int height = img["height"];
-                                                if (width <= 360 && height <= 360)
-                                                {
-                                                    album_art_url = img["url"].get<std::string>();
-                                                    break;
-                                                }
-                                            }
-                                        }
-                                        // If no small image found, use the first available
-                                        if (album_art_url.empty() &&
-                                            item["album"]["images"][0].contains("url"))
-                                        {
-                                            album_art_url = item["album"]["images"][0]["url"]
-                                                                .get<std::string>();
-                                        }
-                                    }
+                                    const Spotify::TrackInfo track         = parseTrack(item);
+                                    const std::string&       artist_name   = track.artist;
+                                    const std::string&       song_name     = track.name;
+                                    const std::string&       uri           = track.track_uri;
+                                    const std::string&       album_art_url = track.art_url;
 
                                     // --- Match and reconcile logic ---
                                     bool matched = false;
@@ -593,7 +544,8 @@ void Spotify::task()
                                             {
                                                 m_songQueue[i]->album_art_url = album_art_url;
                                             }
-                                            matched = true;
+                                            m_songQueue[i]->duration_ms = track.duration_ms;
+                                            matched                     = true;
                                             break;
                                         }
                                         else
@@ -608,6 +560,7 @@ void Spotify::task()
                                     {
                                         m_songQueue.push_back(std::make_unique<SpotifyQueueItem>(
                                             song_name, artist_name, uri, album_art_url));
+                                        m_songQueue.back()->duration_ms = track.duration_ms;
                                     }
 
                                     // Move to the next position
@@ -889,22 +842,24 @@ void Spotify::task()
                 {
                     setLogLevel(ESP_LOG_INFO);
 
-                    if (!m_currentlyPlayingInfo.album_art.url.empty())
-                    {
-                        auto albumArt =
-                            downloadAndDecodeAlbumArt(m_currentlyPlayingInfo.album_art.url);
-                        if (albumArt)
-                        {
-                            m_currentlyPlayingInfo.album_art = std::move(*albumArt);
-                            displayCurrentAlbumArt();
-
-                            // Start downloading next song's art
-                            getNextAlbumArt();
-                        }
-                    }
-                    else
+                    const std::string url   = m_currentlyPlayingInfo.currentTrack.art_url;
+                    AlbumArt&         shown = m_currentlyPlayingInfo.album_art;
+                    if (url.empty())
                     {
                         ESP_LOGW(TAG, "No album art URL available for current track");
+                    }
+                    else if (shown.isValid() && shown.url == url)
+                    {
+                        ESP_LOGI(TAG, "Album art is already shown");
+                        getNextAlbumArt();
+                    }
+                    else if (auto albumArt = downloadAndDecodeAlbumArt(url))
+                    {
+                        // The old pixels stay alive until the image points at the new ones.
+                        AlbumArt old = std::move(shown);
+                        shown        = std::move(*albumArt);
+                        displayCurrentAlbumArt();
+                        getNextAlbumArt();
                     }
 
                     setLogLevel(previous_level);
@@ -915,20 +870,22 @@ void Spotify::task()
                 {
                     setLogLevel(ESP_LOG_INFO);
 
+                    // m_nextAlbumArt is never on screen, so replacing it frees nothing shown.
                     std::string nextUrl = getNextSongAlbumArtUrl();
-                    if (!nextUrl.empty() && nextUrl != m_nextAlbumArt.url)
+                    if (nextUrl.empty())
                     {
-                        auto albumArt = downloadAndDecodeAlbumArt(nextUrl);
-                        if (albumArt)
-                        {
-                            m_nextAlbumArt = std::move(*albumArt);
-                            ESP_LOGI(TAG, "Pre-loaded next album art: %dx%d", m_nextAlbumArt.width,
-                                     m_nextAlbumArt.height);
-                        }
+                        ESP_LOGW(TAG, "No next song album art URL available");
                     }
-                    else
+                    else if (nextUrl == m_currentlyPlayingInfo.album_art.url ||
+                             (m_nextAlbumArt.isValid() && nextUrl == m_nextAlbumArt.url))
                     {
-                        ESP_LOGW(TAG, "No next song album art URL available or already cached");
+                        ESP_LOGI(TAG, "Next album art is already loaded");
+                    }
+                    else if (auto albumArt = downloadAndDecodeAlbumArt(nextUrl))
+                    {
+                        m_nextAlbumArt = std::move(*albumArt);
+                        ESP_LOGI(TAG, "Pre-loaded next album art: %dx%d", m_nextAlbumArt.width,
+                                 m_nextAlbumArt.height);
                     }
 
                     setLogLevel(previous_level);
@@ -946,9 +903,7 @@ void Spotify::task()
         }
         else if (m_spotifyClient.hasActiveUser())
         {
-            // update periodically if no other actions
-            updateCurrentlyPlaying();
-            updatePlaybackState();
+            onPollDue();
         }
         updateDeviceChip();
     }
@@ -973,32 +928,22 @@ bool Spotify::fetchPlaybackState()
         ESP_LOGE(TAG, "Failed to get playback state");
         return false;
     }
-    if (resp->contains("error"))
+    if (const json* error = jsonChild(*resp, "error"))
     {
-        ESP_LOGE(TAG, "Error getting playback state: %s",
-                 (*resp)["error"]["message"].get<std::string>().c_str());
+        ESP_LOGE(TAG, "Error getting playback state: %s", jsonString(*error, "message").c_str());
         return false;
     }
-    else if (resp->is_null() || resp->empty())
+    else if (!resp->is_object() || resp->empty())
     {
         ESP_LOGI(TAG, "No playback state available");
         return false;
     }
 
-    // m_playbackState.is_playing
-    if (resp->contains("is_playing"))
-    {
-        m_playbackState.is_playing = (*resp)["is_playing"];
-    }
-    // m_playbackState.shuffle_state
-    if (resp->contains("shuffle_state"))
-    {
-        m_playbackState.shuffle_state = (*resp)["shuffle_state"];
-    }
-    // m_playbackState.repeat_state
+    m_playbackState.is_playing    = jsonBool(*resp, "is_playing");
+    m_playbackState.shuffle_state = jsonBool(*resp, "shuffle_state");
     if (resp->contains("repeat_state"))
     {
-        m_playbackState.repeat_state = (*resp)["repeat_state"];
+        m_playbackState.repeat_state = jsonString(*resp, "repeat_state");
     }
     auto device = resp->find("device");
     if (device != resp->end() && device->is_object())
@@ -1037,6 +982,7 @@ bool Spotify::fetchPlaybackState()
     }
     onDeviceStateUpdated();
     ESP_LOGI(TAG, "Updated playback state: %s", m_playbackState.toString().c_str());
+    applyCurrentlyPlaying(*resp); // the state carries the playing item too
     return true;
 }
 bool Spotify::fetchDevices(bool print)
@@ -1534,47 +1480,221 @@ bool Spotify::getNextAlbumArt()
 
 void Spotify::displayCurrentAlbumArt()
 {
-    if (!m_currentlyPlayingInfo.album_art.isValid())
+    const AlbumArt& art = m_currentlyPlayingInfo.album_art;
+    ui_lvgl_lock(-1);
+    if (!art.isValid())
     {
-        ESP_LOGW(TAG, "No valid current album art to display");
+        lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+        ui_lvgl_unlock();
         return;
     }
 
-    // Update album image structure for LVGL
-    album_image.header.w  = m_currentlyPlayingInfo.album_art.width;
-    album_image.header.h  = m_currentlyPlayingInfo.album_art.height;
+    album_image.header.w  = art.width;
+    album_image.header.h  = art.height;
     album_image.header.cf = LV_IMG_CF_TRUE_COLOR; // RGB565 is considered true color in LVGL
-    album_image.data      = (const uint8_t*) m_currentlyPlayingInfo.album_art.data->data();
-    album_image.data_size = m_currentlyPlayingInfo.album_art.data->size();
+    album_image.data      = (const uint8_t*) art.data->data();
+    album_image.data_size = art.data->size();
 
-    // Calculate and set zoom to fit in 360x360 area
-    float zoom = 256.0f * std::min(360.0f / (float) m_currentlyPlayingInfo.album_art.width,
-                                   360.0f / (float) m_currentlyPlayingInfo.album_art.height);
+    // Fit the image to the 360x360 screen.
+    float zoom = 256.0f * std::min(360.0f / (float) art.width, 360.0f / (float) art.height);
 
-    ui_lvgl_lock(-1);
     lv_img_set_src(ui_Album_Art_Image, &album_image);
     lv_img_set_zoom(ui_Album_Art_Image, static_cast<uint16_t>(zoom));
     lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
     ui_lvgl_unlock();
 
-    ESP_LOGI(TAG, "Displayed album art: %dx%d, zoom=%.1f", m_currentlyPlayingInfo.album_art.width,
-             m_currentlyPlayingInfo.album_art.height, zoom / 256.0f);
+    ESP_LOGI(TAG, "Displayed album art: %dx%d, zoom=%.1f", art.width, art.height, zoom / 256.0f);
 }
 
-void Spotify::switchToNextAlbumArt()
+void Spotify::showTrackArt()
 {
-    if (m_nextAlbumArt.isValid())
+    const std::string& url   = m_currentlyPlayingInfo.currentTrack.art_url;
+    AlbumArt&          shown = m_currentlyPlayingInfo.album_art;
+    if (shown.isValid() && shown.url == url)
     {
-        ESP_LOGI(TAG, "Switching to next album art");
-        m_currentlyPlayingInfo.album_art = std::move(m_nextAlbumArt);
-        m_nextAlbumArt.clear();
+        return;
+    }
+    if (m_nextAlbumArt.isValid() && m_nextAlbumArt.url == url)
+    {
+        // The old art moves to the next slot: its pixels outlive the switch, and it is at hand
+        // if Spotify turns out to still be playing the old track.
+        std::swap(shown, m_nextAlbumArt);
         displayCurrentAlbumArt();
+        ESP_LOGI(TRACK_TAG, "Showing the pre-loaded album art");
+        return;
     }
-    else
+    ui_lvgl_lock(-1);
+    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+    ui_lvgl_unlock();
+    shown.clear();
+    if (!url.empty())
     {
-        ESP_LOGW(TAG, "No next album art available to switch to");
-        m_currentlyPlayingInfo.album_art.clear();
+        getCurrentAlbumArt();
     }
+}
+
+void Spotify::applyCurrentlyPlaying(const json& resp)
+{
+    const uint64_t now     = getCurrentTimestampMs();
+    const bool     playing = jsonBool(resp, "is_playing");
+    std::string    context;
+    if (const json* ctx = jsonChild(resp, "context"))
+    {
+        context = jsonString(*ctx, "uri");
+    }
+
+    const json* item = jsonChild(resp, "item");
+    if (!item || !item->is_object())
+    {
+        ESP_LOGI(TAG, "Nothing to show: %s is playing",
+                 jsonString(resp, "currently_playing_type").c_str());
+        return;
+    }
+    TrackInfo track = parseTrack(*item);
+    if (track.track_uri.empty())
+    {
+        return;
+    }
+    const int progress = jsonInt(resp, "progress_ms");
+
+    CurrentlyPlayingInfo& info = m_currentlyPlayingInfo;
+    if (!m_guessedFromUri.empty())
+    {
+        const bool oldTrack = track.track_uri == m_guessedFromUri;
+        const bool nearEnd  = track.duration_ms - progress < TRACK_END_SLACK_MS;
+        if (oldTrack && playing && (m_guessedBySkip || nearEnd) &&
+            now - m_guessedAtMs < GUESS_GRACE_MS)
+        {
+            // Spotify has not caught up yet: keep the guess and ask again shortly.
+            m_confirmDueMs = now + CONFIRM_DELAY_MS;
+            return;
+        }
+        if (track.track_uri == info.currentTrack.track_uri)
+        {
+            ESP_LOGI(TRACK_TAG, "Spotify confirmed '%s' %llu ms after the knob showed it",
+                     track.name.c_str(), now - m_guessedAtMs);
+            requestQueue();
+        }
+        else
+        {
+            ESP_LOGI(TRACK_TAG, "Guessed '%s' but Spotify plays '%s'",
+                     info.currentTrack.name.c_str(), track.name.c_str());
+            if (oldTrack && !nearEnd)
+            {
+                m_endHandledUri.clear(); // the guess came early; try again at the real end
+            }
+        }
+        m_guessedFromUri.clear();
+    }
+
+    const bool newTrack = track.track_uri != info.currentTrack.track_uri;
+    if (newTrack && info.timestamp_ms != 0)
+    {
+        const int64_t dueEndMs =
+            info.timestamp_ms + info.currentTrack.duration_ms - info.progress_ms;
+        ESP_LOGI(TRACK_TAG, "New track '%s', %lld ms after the previous one was due to end",
+                 track.name.c_str(), static_cast<long long>(now - dueEndMs));
+    }
+    else if (progress + TRACK_END_SLACK_MS < info.getProgress_ms())
+    {
+        m_endHandledUri.clear(); // started over, as repeat or a seek does
+    }
+
+    ui_lvgl_lock(-1);
+    info.currentTrack = std::move(track);
+    info.progress_ms  = progress;
+    info.timestamp_ms = now;
+    if (!context.empty())
+    {
+        info.context_uri = context;
+    }
+    ui_lvgl_unlock();
+    m_playbackState.is_playing = playing;
+
+    if (newTrack)
+    {
+        requestQueue();
+    }
+    showTrackArt();
+    ESP_LOGI(TAG, "Updated currently playing: %s", info.toString().c_str());
+}
+
+bool Spotify::guessNextTrack(bool bySkip)
+{
+    CurrentlyPlayingInfo& info = m_currentlyPlayingInfo;
+    if (!m_guessNextTrack || m_songQueue.empty() || m_playbackState.repeat_state == "track")
+    {
+        return false;
+    }
+    const SpotifyQueueItem& next = *m_songQueue[0];
+    if (next.duration_ms <= 0 || next.song_uri == info.currentTrack.track_uri)
+    {
+        return false;
+    }
+
+    TrackInfo track;
+    track.name        = next.song_name;
+    track.artist      = next.artist_name;
+    track.track_uri   = next.song_uri;
+    track.duration_ms = next.duration_ms;
+    track.art_url     = next.album_art_url;
+
+    const uint64_t now = getCurrentTimestampMs();
+    m_guessedFromUri   = info.currentTrack.track_uri;
+    m_guessedAtMs      = now;
+    m_guessedBySkip    = bySkip;
+    m_confirmDueMs     = now + CONFIRM_DELAY_MS;
+
+    ui_lvgl_lock(-1);
+    info.currentTrack = std::move(track);
+    info.progress_ms  = 0;
+    info.timestamp_ms = now;
+    ui_lvgl_unlock();
+    showTrackArt();
+    ESP_LOGI(TRACK_TAG, "Showing the queued '%s' %s", info.currentTrack.name.c_str(),
+             bySkip ? "after a skip" : "at the end of the track");
+    return true;
+}
+
+uint32_t Spotify::msUntilPoll()
+{
+    const uint64_t now = getCurrentTimestampMs();
+    uint64_t       due = m_lastPollMs + POLL_PERIOD_MS;
+    if (m_confirmDueMs != 0)
+    {
+        due = std::min(due, m_confirmDueMs);
+    }
+    else if (isPlaying() && m_currentlyPlayingInfo.currentTrack.duration_ms > 0 &&
+             m_currentlyPlayingInfo.currentTrack.track_uri != m_endHandledUri)
+    {
+        due = std::min(due, now + std::max(0, m_currentlyPlayingInfo.getRemaining_ms()));
+    }
+    return due > now ? static_cast<uint32_t>(due - now) : 0;
+}
+
+void Spotify::onPollDue()
+{
+    const uint64_t     now = getCurrentTimestampMs();
+    const std::string& uri = m_currentlyPlayingInfo.currentTrack.track_uri;
+    if (m_confirmDueMs == 0 && isPlaying() && !uri.empty() && uri != m_endHandledUri &&
+        m_currentlyPlayingInfo.currentTrack.duration_ms > 0 &&
+        m_currentlyPlayingInfo.getRemaining_ms() <= 0)
+    {
+        m_endHandledUri = uri;
+        if (!guessNextTrack(false))
+        {
+            // Nothing to guess (repeat, or an unknown queue): just ask a moment after the end.
+            m_confirmDueMs = now + CONFIRM_DELAY_MS;
+        }
+        return;
+    }
+    if (m_confirmDueMs != 0 && now < m_confirmDueMs && now < m_lastPollMs + POLL_PERIOD_MS)
+    {
+        return; // woken early by an action; not due yet
+    }
+    m_confirmDueMs = 0;
+    m_lastPollMs   = now;
+    updatePlaybackState();
 }
 
 std::string Spotify::getNextSongAlbumArtUrl()
@@ -1713,6 +1833,9 @@ void Spotify::loadAccount()
     lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
     ui_lvgl_unlock();
     m_nextAlbumArt.clear();
+    m_guessedFromUri.clear();
+    m_endHandledUri.clear();
+    m_confirmDueMs = 0;
 
     m_userInfo             = UserInfo{};
     m_playbackState        = PlaybackState{};
@@ -1799,7 +1922,7 @@ const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
                                    "'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', "
                                    "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer', "
                                    "'users', 'user', 'removeUser', 'link', 'linkStop', "
-                                   "'getAlbumArt', 'getNextAlbumArt'\n"
+                                   "'getAlbumArt', 'getNextAlbumArt', 'guess'\n"
                                    "    arg: device name or ID for 'transfer', account number "
                                    "for 'user' and 'removeUser'\n";
 static struct
@@ -1826,7 +1949,7 @@ void spotify_cmd_init()
                  "action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', "
                  "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
                  "'tv', 'transfer', 'users', 'user', 'removeUser', 'link', 'linkStop', "
-                 "'getAlbumArt', 'getNextAlbumArt'");
+                 "'getAlbumArt', 'getNextAlbumArt', 'guess'");
     s_spotify_cmd_args.device =
         arg_str0(NULL, NULL, "<arg>",
                  "device name or ID for 'transfer', account number for 'user' and 'removeUser'");
@@ -1956,6 +2079,12 @@ int spotify_cmd(int argc, char** argv)
     else if (strcmp(action, "getNextAlbumArt") == 0)
     {
         sp.getNextAlbumArt();
+    }
+    else if (strcmp(action, "guess") == 0)
+    {
+        sp.m_guessNextTrack = !sp.m_guessNextTrack;
+        printf("Showing the queued track at a track change: %s\n",
+               sp.m_guessNextTrack ? "on" : "off");
     }
     else if (strcmp(action, "repeat") == 0)
     {
