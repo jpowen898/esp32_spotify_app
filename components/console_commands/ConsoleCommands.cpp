@@ -57,6 +57,10 @@ int           heapCmd(int argc, char** argv)
         "block: %u bytes, \n",
         (unsigned int) free_heap, (unsigned int) initial_heap, heap_utilization, min_free_heap,
         (unsigned int) largest_free_block);
+    // TLS sessions allocate from internal RAM, which runs out long before the PSRAM-backed total
+    printf("Internal heap: Free: %u bytes, Minimum free since boot: %u bytes\n",
+           (unsigned int) heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+           (unsigned int) heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL));
     return 0;
 }
 esp_console_cmd_t heap_cmd = {
