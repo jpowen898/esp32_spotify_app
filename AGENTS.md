@@ -20,6 +20,12 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
 - `components/ui`: display and LVGL bring-up, SquareLine-generated screens in `generated/`, and
   hand-written screens: `ui_devices.c`, `ui_wifi.c` and `ui_accounts.c`, built on `ui_list.c`.
   `ui_volume.c` turns the Now Playing arc into a volume slider while the volume overlay is shown.
+  `ui_battery.c` is the battery icon on LVGL's top layer, above every screen.
+- `components/battery`: reads the supply rail on GPIO 1 (BATT_ADC) with the ADC one-shot driver.
+  On USB the rail reads above a full cell, so the cell level is unknown; no charger status pin
+  reaches the ESP32-S3.
+- `components/haptic`: the "buzz". The board has no buzzer; it has an LRA vibration motor on a
+  DRV2605 (I2C 0x5A, on the touch bus), played with ROM library effects.
 - `components/param`: NVS-backed `params::Param<T>` settings.
 - `components/console_commands`, `components/wifi`: serial console commands, and the Wi-Fi
   station with the scan and connect calls behind the Wi-Fi settings screen.
@@ -63,6 +69,7 @@ idf.py build
 | `tv_name`                                                | Spotify device name of the TV; empty picks the first TV                  |
 | `tv_ip`                                                  | TV Cast address, used to wake it and open its Spotify app                |
 | `volume_ip`                                              | Cast receiver whose volume the knob steps while the TV plays             |
+| `volume_buzz`                                            | Buzz the vibration motor on each volume step; off by default             |
 
 ## UI
 

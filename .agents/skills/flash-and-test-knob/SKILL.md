@@ -58,6 +58,8 @@ tools/console.py --wait 30                   # watch the log
 | `cast status\|up\|down`                       | Cast volume link state; step one detent                 |
 | `heap`, `top`, `ping <host>`                  | Memory, tasks, network                                  |
 | `heap regions`                                | Memory, with each internal heap region listed           |
+| `battery`                                     | Battery reading, charge and power source                |
+| `buzz 1\|2`                                   | Vibration motor buzz; it can be heard, mind sleepers    |
 
 `spotify <action>` runs the action with verbose logging, which prints the raw Web API JSON.
 

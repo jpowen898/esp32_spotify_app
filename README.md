@@ -95,6 +95,15 @@ These are set up with three params, followed by a `reboot`:
 | `tv_ip`     | The TV's IP address. Needed to wake the TV and open its Spotify app.                                                           |
 | `volume_ip` | The IP address of the Cast receiver whose volume the knob should control.                                                      |
 
+# Battery and buzz
+
+A small icon at the top of the screen shows the battery level, red below 10%. On USB it shows a charging symbol instead: the board measures
+its supply rail (GPIO 1, through a 10k/10k divider), which on USB is the USB supply, so the cell level cannot be read and the board does not
+report whether the cell is charging. The level is sampled every 10 seconds, smoothed, and estimated from a typical Li-ion voltage curve.
+
+The knob's buzz comes from its vibration motor (a DRV2605 driver on the touch I2C bus). With `param set volume_buzz 1` and a `reboot`, each
+volume step on the Now Playing screen ticks, and a step on a device without volume control buzzes. It is off by default.
+
 # Wi-Fi and accounts settings
 
 The Settings screen has two entries:
@@ -217,6 +226,8 @@ I (345990) WIFI:
 I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
 ```
 
+- Battery `battery`: raw ADC reading, pin and rail voltage, estimated charge and power source
+- Buzz `buzz 1` (volume step) or `buzz 2` (volume not supported) on the vibration motor
 - sta_connect
 - light_sleep
 - Spotify
