@@ -117,6 +117,9 @@ A mesh network has several access points with one name. The knob joins the stron
 - While the signal stays weak the checks back off from 30 seconds to 15 minutes, so the knob does not scan all the time. The 10 dB margin
   keeps it from moving back and forth between two access points.
 
+If the network cannot be joined at all, for example while the router restarts, the knob tries again every minute. A password just typed on
+the screen is reported as wrong after two retries instead.
+
 This works without 802.11k/v support in the network. Set `roam_rssi` with `param set -- roam_rssi -75` (the `--` lets the value start with
 `-`), then `reboot`. The `wifi` console command shows what the knob sees and starts a check by hand.
 
