@@ -63,6 +63,7 @@ typedef struct
 
 static void        start_connection(const char* ssid, const char* password, bool new_credentials);
 static void        start_scan();
+static void        restart_connection();
 const static char* TAG               = "WIFI";
 static int         s_reconnect_times = 0;
 
@@ -115,19 +116,31 @@ static void schedule_retry(int64_t delay_ms)
     esp_timer_start_once(s_retry_timer, delay_ms * 1000);
 }
 
-/// Start connecting; if the driver refuses, no event follows, so try again shortly.
+/// Start connecting. ESP_ERR_WIFI_CONN means an attempt is still running and its event follows;
+/// after any other refusal no event follows, so try again shortly.
 static void connect_or_retry()
 {
-    if (esp_wifi_connect() != ESP_OK)
+    const esp_err_t err = esp_wifi_connect();
+    if (err == ESP_OK)
+    {
+        esp_timer_stop(s_retry_timer);
+    }
+    else if (err != ESP_ERR_WIFI_CONN)
     {
         schedule_retry(RETRY_SOON_MS);
     }
 }
 
+/// A new password was refused: wait for the user to type another one.
+static bool password_refused()
+{
+    return s_new_credentials && s_wrong_password;
+}
+
 /// Go back to joining the network that a scan interrupted.
 static void resume_connection()
 {
-    if (s_resume_wanted.exchange(false) && !s_wifiConnected)
+    if (!s_scan_wanted && s_resume_wanted.exchange(false) && !s_wifiConnected)
     {
         s_reconnect_times = 0;
         s_state           = ESPWIFI_CONNECTING;
@@ -194,7 +207,7 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
             s_wrong_password = is_password_failure(event->reason);
             s_ap_missing     = event->reason == WIFI_REASON_NO_AP_FOUND;
             s_state          = ESPWIFI_FAILED;
-            if (!(s_new_credentials && s_wrong_password))
+            if (!password_refused())
             {
                 schedule_retry(RETRY_SLOW_MS);
             }
@@ -221,6 +234,7 @@ static void wifi_event_scan_done_handler(void* arg, esp_event_base_t event_base,
     if (!s_scanning)
     {
         // Not asked for by the screen, or given up on by it; the list stays as it was.
+        resume_connection();
         return;
     }
 
@@ -293,15 +307,22 @@ static void request_handler(void* arg, esp_event_base_t event_base, int32_t even
     }
     else if (event_id == ESPWIFI_EVENT_RETRY)
     {
-        // A scan or a move brings the connection back by itself.
-        const bool waiting = s_state == ESPWIFI_FAILED || s_state == ESPWIFI_CONNECTING;
-        if (!s_wifiConnected && waiting && !s_scan_wanted && !roam_busy())
+        if (s_wifiConnected)
+            return;
+        if (s_scan_wanted || roam_busy())
         {
+            // A scan or a move brings the connection back by itself; look again in a while.
+            schedule_retry(RETRY_SOON_MS);
+        }
+        else if (s_state == ESPWIFI_FAILED && !password_refused())
+        {
+            // Start over from the params, as the last start may not have set the config.
             ESP_LOGI(TAG, "Trying the network again");
-            s_reconnect_times = 0;
-            s_state           = ESPWIFI_CONNECTING;
-            s_change_count++;
-            connect_or_retry();
+            restart_connection();
+        }
+        else if (s_state == ESPWIFI_CONNECTING)
+        {
+            connect_or_retry(); // The driver refused to start the attempt
         }
     }
 }
@@ -381,8 +402,17 @@ static void start_connection(const char* ssid, const char* password, bool new_cr
     {
         ESP_LOGE(TAG, "Could not start connecting: %s", esp_err_to_name(err));
         s_state = ESPWIFI_FAILED;
+        schedule_retry(RETRY_SOON_MS);
     }
     s_change_count++;
+}
+
+/// Join the stored network again from scratch, on the event loop.
+static void restart_connection()
+{
+    const std::string      ssid     = s_ssid.get();
+    const params::password password = s_password.get();
+    start_connection(ssid.c_str(), password.c_str(), s_new_credentials);
 }
 
 typedef struct
@@ -650,7 +680,9 @@ static void start_scan()
     {
         // A connection attempt keeps the radio busy, so it is put off until the scan is done. If
         // one was running the scan starts from the disconnect event instead of right here.
-        s_resume_wanted   = s_resume_wanted || s_state == ESPWIFI_CONNECTING;
+        const bool joining =
+            s_state == ESPWIFI_CONNECTING || (s_state == ESPWIFI_FAILED && !password_refused());
+        s_resume_wanted   = s_resume_wanted || joining;
         s_reconnect_times = MAX_RECONNECT_TIMES;
         s_state           = ESPWIFI_IDLE;
         s_ignore_leave    = false; // The leave of this disconnect starts the scan
@@ -681,6 +713,8 @@ static void post_connect(const char* ssid, const char* password, bool new_creden
     {
         ESP_LOGE(TAG, "Could not queue the connection to %s", ssid);
         s_state = ESPWIFI_FAILED;
+        if (!s_wifiConnected)
+            schedule_retry(RETRY_SOON_MS);
         s_change_count++;
     }
     memset(&request, 0, sizeof(request));
