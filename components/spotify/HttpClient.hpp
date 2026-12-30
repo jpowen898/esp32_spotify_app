@@ -8,7 +8,9 @@
  * for making HTTP requests (GET, POST, PUT) on ESP32 devices. It handles JSON
  * parsing and provides basic authentication support using the ESP-IDF HTTP client.
  * Each instance keeps one connection open between requests to the same host, so a run of
- * Web API calls pays for one TLS handshake.
+ * Web API calls pays for one TLS handshake. Requests are serialised, but lastStatusCode() and
+ * responseHeader() describe the latest request from any caller, so one task should own each
+ * instance.
  */
 
 #ifndef ___HTTPCLIENT_HPP__

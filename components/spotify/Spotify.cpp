@@ -340,6 +340,7 @@ void Spotify::task()
                 case SpotifyActionType::Next:
                 {
                     m_spotifyClient.post("me/player/next", "", true);
+                    reportIfUnanswered("Skip");
                     updateCurrentlyPlaying();
                 }
                 break;
@@ -347,6 +348,7 @@ void Spotify::task()
                 case SpotifyActionType::Previous:
                 {
                     m_spotifyClient.post("me/player/previous", "", true);
+                    reportIfUnanswered("Previous");
                     updateCurrentlyPlaying();
                 }
                 break;
@@ -744,8 +746,13 @@ void Spotify::task()
                     {
                         ESP_LOGI(TAG, "Added to queue: %s", action->str_param.c_str());
                     }
+                    reportIfUnanswered("Add to queue");
                 }
                 break;
+
+                case SpotifyActionType::RefreshToken:
+                    m_spotifyClient.refreshToken();
+                    break;
 
                 case SpotifyActionType::GetDevices:
                 {
@@ -1298,6 +1305,15 @@ void Spotify::onDeviceStateUpdated()
     m_knobDrivesCast = tvActive || !m_hasActiveDevice;
     updateDeviceChip();
 }
+// A POST is not retried once it may have reached Spotify, so say when one got no answer.
+void Spotify::reportIfUnanswered(const char* what)
+{
+    if (m_spotifyClient.lastStatusCode() == 0)
+    {
+        setStatus(std::string(what) + " failed", STATUS_HOLD_MS);
+    }
+}
+
 void Spotify::setStatus(const std::string& text, uint32_t hold_ms)
 {
     m_status         = text;
@@ -1455,6 +1471,11 @@ bool Spotify::play(std::string song_uri, std::string context_uri)
     QUEUE_ACTION(action);
     updateCurrentlyPlaying();
     return updatePlaybackState();
+}
+bool Spotify::refreshToken()
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::RefreshToken, m_verbose};
+    QUEUE_ACTION_AND_RET(action);
 }
 bool Spotify::updatePlaybackState()
 {
