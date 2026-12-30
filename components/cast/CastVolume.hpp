@@ -60,6 +60,12 @@ public:
         return m_level;
     }
 
+    /// Level change of one encoder detent, as the receiver asks for it
+    float stepSize() const
+    {
+        return m_stepSize;
+    }
+
     /**
      * @brief Retry the connection now instead of waiting out the reconnect backoff. Use it when
      * the receiver is likely powering up, e.g. as playback moves to the TV.
@@ -81,6 +87,7 @@ private:
     std::atomic<bool>          m_connected{false};
     std::atomic<float>         m_level{0.0f}; ///< Value of level()
     std::atomic<bool>          m_muted{false};
+    std::atomic<float>         m_stepSize{0.02f}; ///< Value of stepSize()
 };
 
 #endif // __CASTVOLUME_HPP__

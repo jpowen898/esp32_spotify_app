@@ -23,7 +23,8 @@ endif()
 idf_component_register(
     SRCS
         "display_init.cpp"
-        "ui_accounts.c" "ui_battery.c" "ui_devices.c" "ui_list.c" "ui_now_playing.c"
+        "ui_accounts.c" "ui_battery.c" "ui_devices.c" "ui_img_shuffle.c" "ui_list.c"
+        "ui_notice.c" "ui_now_playing.c"
         "ui_playlists.c" "ui_volume.c" "ui_wifi.c"
         ${UI_SRCS}
     REQUIRES

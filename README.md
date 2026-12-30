@@ -83,6 +83,10 @@ user1_refresh = **************************************************
 - A song title or artist list too long for the screen scrolls. Every artist of the track is listed.
 - The Wi-Fi icon at the top opens the Wi-Fi settings.
 - Touch or drag the ring at the edge of the screen to seek. Touches inside the ring, or in the gap at the bottom between its ends, do not seek.
+- The Shuffle button is green with a dot under it while shuffle is on, and gains a sparkle while Spotify's Smart Shuffle is on. Smart Shuffle can
+  only be switched on in the Spotify app: the Spotify Web API reports it but cannot set it. Tapping the button while it is on turns shuffle off.
+- The Shuffle button switches as soon as it is tapped. If Spotify refuses the change, or does not confirm it within 4 seconds, the button goes
+  back and a notice says so; tap the notice to close it.
 
 # Devices, Play on TV and Cast volume
 
@@ -93,7 +97,7 @@ user1_refresh = **************************************************
   example the soundbar the TV plays through) over a connection that stays open, so the volume follows the knob without lag. On any other device the
   knob changes the Spotify volume.
 - **Volume overlay**: changing the volume with the knob shows the level on the Now Playing screen for 5 seconds. While it shows, the arc around
-  the screen is a volume slider instead of the track position: drag it to set the volume, or tap the level to close the overlay early.
+  the screen is a volume slider instead of the track position: drag it to set the volume, or tap the level to close the overlay early. A dragged level lands on the same steps as the knob.
 
 These are set up with three params, followed by a `reboot`:
 
@@ -110,8 +114,8 @@ its supply rail (GPIO 1, through a 10k/10k divider), which on USB is the USB sup
 report whether the cell is charging. USB arrives through a diode at about 4.33 V, only a little above a full cell, so when the reading is in
 doubt the icon shows a full battery rather than the charging symbol. The level is sampled every 10 seconds, smoothed, and estimated from a typical Li-ion voltage curve.
 
-The knob's buzz comes from its vibration motor (a DRV2605 driver on the touch I2C bus). With `param set volume_buzz 1` and a `reboot`, each
-volume step on the Now Playing screen ticks, and a step on a device without volume control buzzes. It is off by default. The motor runs with
+The knob's buzz comes from its vibration motor (a DRV2605 driver on the touch I2C bus). Each detent of the knob ticks, on every
+screen, and a volume step on a device without volume control buzzes. `param set volume_buzz 0` and a `reboot` turn it off. The motor runs with
 the driver chip's default strength and no calibration, so it may need tuning.
 
 # Wi-Fi and accounts settings
@@ -263,7 +267,7 @@ I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
 ```
 
 - Battery `battery`: raw ADC reading, pin and rail voltage, estimated charge and power source
-- Buzz `buzz 1` (volume step) or `buzz 2` (volume not supported) on the vibration motor
+- Buzz `buzz 1` (knob step) or `buzz 2` (volume not supported) on the vibration motor
 - sta_connect
 - light_sleep
 - Wi-Fi access points and roaming

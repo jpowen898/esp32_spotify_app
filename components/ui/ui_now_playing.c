@@ -12,7 +12,11 @@
 
 #include "ui_now_playing.h"
 #include "ui.h"
+#include "ui_list.h"
 #include "ui_wifi.h"
+
+LV_IMG_DECLARE(ui_img_shuffle_on);
+LV_IMG_DECLARE(ui_img_shuffle_smart);
 
 #define SCREEN_SIZE 360
 #define DIM_OPA 56           ///< Whole cover: tames white covers, keeps the art vivid
@@ -27,6 +31,7 @@
 #define ARC_TOUCH_INNER_R 160     ///< Touches this far from the centre or further are on the ring
 #define ARC_TOUCH_END_TOLERANCE 5 ///< Degrees past either end of the ring that still count
 #define WIFI_EXT_CLICK 5 ///< Brings the Wi-Fi disc's touch area to the 50 px of the back button
+#define SMART_SHUFFLE_STATE LV_STATE_USER_1 ///< Shuffle button state that shows the sparkle icon
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
 
@@ -142,6 +147,18 @@ static void style_top_control(lv_obj_t* control)
     lv_obj_set_style_radius(control, LV_RADIUS_CIRCLE, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
+/// Give the Shuffle button its "on" icons: the arrows of the "off" icon in the accent colour with
+/// a dot under them, and for Smart Shuffle a sparkle in place of one tail.
+static void style_shuffle(void)
+{
+    const lv_style_selector_t on    = LV_PART_MAIN | LV_STATE_CHECKED;
+    const lv_style_selector_t smart = on | SMART_SHUFFLE_STATE;
+    lv_obj_set_style_bg_img_src(ui_Shuffle_Btn, &ui_img_shuffle_on, on);
+    lv_obj_set_style_bg_img_src(ui_Shuffle_Btn, &ui_img_shuffle_smart, smart);
+    lv_obj_set_style_bg_img_recolor(ui_Shuffle_Btn, lv_color_hex(UI_COLOR_ACCENT), on);
+    lv_obj_set_style_bg_img_recolor_opa(ui_Shuffle_Btn, LV_OPA_COVER, on);
+}
+
 static void wifi_clicked(lv_event_t* e)
 {
     (void) e;
@@ -214,10 +231,24 @@ void ui_now_playing_init(void)
         style_control(buttons[i], LV_STATE_CHECKED);
     }
 
+    style_shuffle();
+
     style_top_control(ui_Now_Playing_Back_Btn);
     lv_obj_set_size(ui_Now_Playing_Back_Btn, 40 + 2 * TOP_CONTROL_PAD, 40 + 2 * TOP_CONTROL_PAD);
     style_top_control(ui_Wifi_Indicator);
     lv_obj_set_style_pad_all(ui_Wifi_Indicator, TOP_CONTROL_PAD, LV_PART_MAIN | LV_STATE_DEFAULT);
     make_wifi_tappable();
     make_arc_ring_only();
+}
+
+void ui_now_playing_set_shuffle(bool on, bool smart)
+{
+    if (on)
+        lv_obj_add_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
+    else
+        lv_obj_clear_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
+    if (on && smart)
+        lv_obj_add_state(ui_Shuffle_Btn, SMART_SHUFFLE_STATE);
+    else
+        lv_obj_clear_state(ui_Shuffle_Btn, SMART_SHUFFLE_STATE);
 }

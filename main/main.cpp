@@ -21,6 +21,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_battery.h"
+#include "ui_notice.h"
 #include "ui_devices.h"
 #include "ui_now_playing.h"
 #include "ui_playlists.h"
@@ -54,14 +55,43 @@ std::string ms_to_min_sec(int ms)
 const size_t ARC_MAX_VAL       = 1000;
 static bool  arc_being_touched = false;
 
-const int64_t               VOLUME_OVERLAY_MS = 5000; ///< How long it outlives a volume change
-const uint32_t              BATTERY_SAMPLE_MS = 10000;
+const int64_t  VOLUME_OVERLAY_MS  = 5000; ///< How long it outlives a volume change
+const int64_t  SHUFFLE_CONFIRM_MS = 4000; ///< How long Spotify has to confirm a tapped shuffle mode
+const uint32_t BATTERY_SAMPLE_MS  = 10000;
 static std::atomic<int64_t> volume_overlay_until_ms{0};
-static int volume_from_arc = -1; ///< Level dragged on the arc and not yet sent (LVGL lock)
+/// Mode the Shuffle button was tapped to and Spotify has not confirmed, or -1 (LVGL lock)
+static int     shuffle_wanted          = -1;
+static int64_t shuffle_wanted_until_ms = 0;
+static int     shuffle_failures_seen   = 0;
+static int     volume_from_arc = -1; ///< Level dragged on the arc and not yet sent (LVGL lock)
 
 static int64_t now_ms()
 {
     return esp_timer_get_time() / 1000;
+}
+
+/// Show the shuffle mode on its button. A mode just tapped shows at once, until Spotify confirms
+/// it; if the change fails or is not confirmed in time, the real mode comes back with a notice.
+static void update_shuffle_button()
+{
+    const Spotify::PlaybackState& state = sp.getPlaybackState();
+    if (shuffle_wanted >= 0)
+    {
+        const bool failed = sp.shuffleFailureCount() != shuffle_failures_seen;
+        if (failed || now_ms() > shuffle_wanted_until_ms)
+        {
+            shuffle_wanted = -1;
+            ui_notice_show("Couldn't change shuffle");
+        }
+        else if (!sp.shuffleChangePending() && state.shuffle_state == (shuffle_wanted == 1))
+        {
+            shuffle_wanted = -1;
+        }
+    }
+    if (shuffle_wanted >= 0)
+        ui_now_playing_set_shuffle(shuffle_wanted == 1, false);
+    else
+        ui_now_playing_set_shuffle(state.shuffle_state, state.smart_shuffle);
 }
 
 /// Keep the volume overlay up after a volume change made on the knob or on the arc.
@@ -74,6 +104,7 @@ static void extend_volume_overlay()
 /// level dragged there. Runs every pass of ui_update_task, which spaces those sends out.
 static void update_volume_overlay()
 {
+    ui_volume_set_step(sp.knobVolumeStep());
     int volume = sp.knobVolume();
     if (volume >= 0 && volume_from_arc >= 0)
     {
@@ -140,14 +171,7 @@ static void ui_update_task(void* arg)
             lv_obj_clear_state(ui_Play_Button, LV_STATE_CHECKED);
         }
 
-        if (sp.getPlaybackState().shuffle_state)
-        {
-            lv_obj_add_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
-        }
-        else
-        {
-            lv_obj_clear_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
-        }
+        update_shuffle_button();
 
         if (std::string(lv_label_get_text(ui_Song_Label)) !=
             sp.getCurrentlyPlayingInfo().currentTrack.name)
@@ -356,11 +380,16 @@ static void ui_previous_cb(lv_event_t* e)
 
 static void ui_shuffle_cb(lv_event_t* e)
 {
-    lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_CLICKED)
-    {
-        sp.toggleShuffle();
-    }
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED)
+        return;
+
+    const bool shown =
+        shuffle_wanted >= 0 ? shuffle_wanted == 1 : sp.getPlaybackState().shuffle_state;
+    shuffle_wanted          = !shown;
+    shuffle_wanted_until_ms = now_ms() + SHUFFLE_CONFIRM_MS;
+    shuffle_failures_seen   = sp.shuffleFailureCount();
+    sp.setShuffle(!shown);
+    ui_now_playing_set_shuffle(!shown, false);
 }
 
 static void ui_open_devices_cb(void)
@@ -512,6 +541,28 @@ static bool volume_unsupported()
     return sp.knobVolume() < 0 && !CastVolume::getInstance().isConfigured();
 }
 
+/// Act on one encoder detent: step the volume on Now Playing, scroll a list screen, and buzz.
+static void on_encoder_detent(int direction)
+{
+    lv_obj_t* act_scr = lv_scr_act();
+    bool      refused = false;
+    if (act_scr == ui_Now_Playing_Screen)
+    {
+        if (is_wifi_connected())
+        {
+            const bool changed = sp.changeVolume(direction * Spotify::VOLUME_STEP);
+            if (changed)
+                extend_volume_overlay();
+            refused = !changed && volume_unsupported();
+        }
+    }
+    else if (is_list_screen(act_scr))
+    {
+        scroll_accumulator -= direction * 50; // clockwise moves down the list
+    }
+    haptic_knob_feedback(refused);
+}
+
 static void user_encoder_loop_task(void* arg)
 {
     while (1)
@@ -519,42 +570,10 @@ static void user_encoder_loop_task(void* arg)
         EventBits_t even =
             xEventGroupWaitBits(knob_even_, BIT_EVEN_ALL, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000));
 
-        // get active screen lvgl object
-        lv_obj_t* act_scr = lv_scr_act();
-
-        // counter-clockwise encoder tick
         if (READ_BIT(even, 0))
-        {
-            // change volume only on Now Playing screen
-            if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
-            {
-                const bool changed = sp.changeVolume(-2);
-                if (changed)
-                    extend_volume_overlay();
-                haptic_volume_feedback(changed, !changed && volume_unsupported());
-            }
-            else if (is_list_screen(act_scr))
-            {
-                scroll_accumulator += 50;
-            }
-        }
-
-        // clockwise encoder tick
+            on_encoder_detent(-1); // counter-clockwise
         if (READ_BIT(even, 1))
-        {
-            // change volume only on Now Playing screen
-            if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
-            {
-                const bool changed = sp.changeVolume(2);
-                if (changed)
-                    extend_volume_overlay();
-                haptic_volume_feedback(changed, !changed && volume_unsupported());
-            }
-            else if (is_list_screen(act_scr))
-            {
-                scroll_accumulator -= 50;
-            }
-        }
+            on_encoder_detent(1); // clockwise
     }
 }
 
@@ -624,6 +643,7 @@ extern "C" void app_main(void)
     ui_now_playing_init();
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
     ui_battery_init();
+    ui_notice_init();
     lv_timer_ready(lv_timer_create(battery_timer_cb, BATTERY_SAMPLE_MS, NULL));
 
     // adjust all scrollable containers to start at top
