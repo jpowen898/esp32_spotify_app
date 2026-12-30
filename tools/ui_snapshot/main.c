@@ -9,6 +9,7 @@
 
 #include <stdint.h>
 #include <stdio.h>
+#include <string.h>
 #include "lvgl.h"
 #include "ui.h"
 #include "ui_accounts.h"
@@ -64,15 +65,22 @@ static void show_album_art(void)
     lv_img_set_zoom(ui_Album_Art_Image, 256 * RES / ART_SIZE);
 }
 
-/// Give song rows stand-ins for decoded album thumbnails, one colour per album.
+enum
+{
+    ALBUMS = 5
+};
+static lv_color_t   s_thumb_pixels[ALBUMS][UI_THUMB_SIZE * UI_THUMB_SIZE];
+static lv_img_dsc_t s_thumbs[ALBUMS];
+static int          s_thumb_count; // songs below this have a thumbnail
+
+static const lv_img_dsc_t* sample_thumb(int index)
+{
+    return index < s_thumb_count ? &s_thumbs[(index / 3) % ALBUMS] : NULL;
+}
+
+/// Give the first count songs stand-ins for decoded album thumbnails, one colour per album.
 static void show_thumbnails(int count)
 {
-    enum
-    {
-        ALBUMS = 5
-    };
-    static lv_color_t   pixels[ALBUMS][UI_THUMB_SIZE * UI_THUMB_SIZE];
-    static lv_img_dsc_t thumbs[ALBUMS];
     for (int a = 0; a < ALBUMS; a++)
     {
         for (int y = 0; y < UI_THUMB_SIZE; y++)
@@ -80,20 +88,21 @@ static void show_thumbnails(int count)
             for (int x = 0; x < UI_THUMB_SIZE; x++)
             {
                 const int ring = (x - 20) * (x - 20) + (y - 20) * (y - 20) < 120;
-                pixels[a][y * UI_THUMB_SIZE + x] =
+                s_thumb_pixels[a][y * UI_THUMB_SIZE + x] =
                     ring ? lv_color_make(30, 30, 30)
                          : lv_color_make(60 + 40 * a, 200 - 30 * a + y,
                                          80 + 30 * ((a + x / 10) % 4));
             }
         }
-        thumbs[a].header.cf = LV_IMG_CF_TRUE_COLOR;
-        thumbs[a].header.w  = UI_THUMB_SIZE;
-        thumbs[a].header.h  = UI_THUMB_SIZE;
-        thumbs[a].data_size = sizeof(pixels[a]);
-        thumbs[a].data      = (const uint8_t*) pixels[a];
+        s_thumbs[a].header.cf = LV_IMG_CF_TRUE_COLOR;
+        s_thumbs[a].header.w  = UI_THUMB_SIZE;
+        s_thumbs[a].header.h  = UI_THUMB_SIZE;
+        s_thumbs[a].data_size = sizeof(s_thumb_pixels[a]);
+        s_thumbs[a].data      = (const uint8_t*) s_thumb_pixels[a];
     }
+    s_thumb_count = count;
     for (int i = 0; i < count; i++)
-        ui_songs_set_thumb(i, &thumbs[(i / 3) % ALBUMS]);
+        ui_songs_set_thumb(i, sample_thumb(i));
 }
 
 static void scroll_to_end(lv_obj_t* container)
@@ -102,8 +111,9 @@ static void scroll_to_end(lv_obj_t* container)
     lv_obj_scroll_by(container, 0, -lv_obj_get_scroll_bottom(container), LV_ANIM_OFF);
 }
 
-/// Add count sample songs to the open playlist.
-static void add_songs(int count, bool more)
+static bool s_numbered_songs; // name songs "Song <n>" so a row shows which song it is bound to
+
+static bool sample_song(int index, ui_song_row_t* row)
 {
     static const ui_song_row_t songs[] = {
         {"Midnight City", "M83"},
@@ -114,21 +124,27 @@ static void add_songs(int count, bool more)
         {"Retrograde", "James Blake"},
         {"Breathe", "Telepopmusik"},
     };
-    ui_song_row_t rows[64];
-    while (count > 64)
+    static char name[32];
+    if (!s_numbered_songs)
     {
-        for (int i = 0; i < 64; i++)
-            rows[i] = songs[(ui_songs_count() + i) % (sizeof(songs) / sizeof(songs[0]))];
-        ui_songs_add_rows(rows, 64);
-        count -= 64;
+        *row = songs[index % (sizeof(songs) / sizeof(songs[0]))];
+        return true;
     }
-    for (int i = 0; i < count; i++)
-        rows[i] = songs[(ui_songs_count() + i) % (sizeof(songs) / sizeof(songs[0]))];
-    ui_songs_append(rows, count, more);
+    snprintf(name, sizeof(name), "Song %d", index + 1);
+    row->name   = name;
+    row->artist = "Artist";
+    return true;
+}
+
+/// Add count sample songs to the open playlist.
+static void add_songs(int count, bool more)
+{
+    ui_songs_append(count, more);
 }
 
 static int s_load_more_calls;
-static int s_visible_last = -1;
+static int s_visible_first = -1;
+static int s_visible_last  = -1;
 
 static bool count_load_more(void)
 {
@@ -138,17 +154,32 @@ static bool count_load_more(void)
 
 static void note_visible_songs(int first, int last)
 {
-    (void) first;
-    s_visible_last = last;
+    s_visible_first = first;
+    s_visible_last  = last;
+}
+
+/// Check that song row shows "Song <row + 1>". Returns the number of failed checks.
+static int check_title(int rows, int row)
+{
+    char        expected[32];
+    const char* title = ui_songs_title(row);
+    snprintf(expected, sizeof(expected), "Song %d", row + 1);
+    if (title != NULL && strcmp(title, expected) == 0)
+        return 0;
+    fprintf(stderr, "%d rows: row %d shows \"%s\", not \"%s\"\n", rows, row,
+            title ? title : "(no row)", expected);
+    return 1;
 }
 
 /// Scroll a long song list to its end the way the knob does, and check that it gets there and
 /// asks for the next page. Returns the number of failed checks.
 static int check_long_list(int rows)
 {
-    int failures = 0;
+    int failures     = 0;
+    s_numbered_songs = true;
     ui_songs_clear("Liked Songs");
     add_songs(rows, true);
+    show_thumbnails(rows);
     lv_obj_update_layout(ui_Songs_Container);
     s_load_more_calls = 0;
     for (int step = 0; step < rows + 10; step++)
@@ -169,6 +200,27 @@ static int check_long_list(int rows)
         fprintf(stderr, "%d rows: load_more called %d times\n", rows, s_load_more_calls);
         failures++;
     }
+    failures += check_title(rows, rows - 1);
+    return failures;
+}
+
+/// Scroll a long list back from its end to its top, rebinding the recycled rows on the way, and
+/// check the first song shows again. Returns the number of failed checks.
+static int check_back_to_top(int rows)
+{
+    int failures = 0;
+    for (int step = 0; step < rows + 10; step++)
+        lv_obj_scroll_by_bounded(ui_Songs_Container, 0, 50, LV_ANIM_OFF);
+    lv_obj_update_layout(ui_Songs_Container);
+    if (lv_obj_get_scroll_y(ui_Songs_Container) != 0 || s_visible_first != 0)
+    {
+        fprintf(stderr, "%d rows: back at scroll y %d, first row on screen %d\n", rows,
+                (int) lv_obj_get_scroll_y(ui_Songs_Container), s_visible_first);
+        failures++;
+    }
+    failures += check_title(rows, 0);
+    failures += check_title(rows, 5);
+    s_numbered_songs = false;
     return failures;
 }
 
@@ -233,7 +285,9 @@ int main(int argc, char** argv)
     const ui_volume_callbacks_t volume_callbacks = {0};
     ui_volume_init(&volume_callbacks);
     const ui_playlists_callbacks_t playlist_callbacks = {.load_more     = count_load_more,
-                                                         .visible_songs = note_visible_songs};
+                                                         .visible_songs = note_visible_songs,
+                                                         .get_song      = sample_song,
+                                                         .get_thumb     = sample_thumb};
     ui_playlists_init(&playlist_callbacks);
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
@@ -313,6 +367,8 @@ int main(int argc, char** argv)
     snapshot(ui_PlayList_Screen, "songs_1000_end");
     ui_songs_set_limited(1000);
     snapshot(ui_PlayList_Screen, "songs_1000_limited");
+    failures += check_back_to_top(1000);
+    snapshot(ui_PlayList_Screen, "songs_1000_back_to_top");
 
     snapshot(ui_Devices_Screen, "devices_loading");
     const ui_device_row_t rows[] = {

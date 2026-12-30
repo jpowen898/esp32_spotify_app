@@ -17,6 +17,7 @@
 #include <mutex>
 #include <vector>
 #include <SpotifyQueueItem.hpp>
+#include <SongList.hpp>
 #include <SpotifyThumbnails.hpp>
 #include <atomic>
 
@@ -352,6 +353,17 @@ public:
     void setVisibleSongs(int first, int last);
 
     /**
+     * @brief The title and artist of loaded song index of the open playlist, for the song list.
+     * Call with the UI lock held; the strings stay valid until the lock is released.
+     */
+    bool songText(int index, const char** name, const char** artist) const;
+
+    /**
+     * @brief The thumbnail of loaded song index, or nullptr when it has none yet. UI lock held.
+     */
+    const lv_img_dsc_t* songThumbnail(int index) const;
+
+    /**
      * @brief Print the playlist rows in screen order, or the loaded songs of the open playlist
      */
     void printPlaylists();
@@ -575,7 +587,7 @@ private:
     int64_t                   m_playlistsRetryAtUs   = 0;
     ///< Open playlist state below is written under the UI lock: openPlaylist() resets it
     std::string           m_openPlaylistId; ///< ID of the playlist the songs belong to
-    std::vector<SongInfo> m_songs;
+    SongList              m_songs;
     int                   m_songsNextOffset = 0; ///< API offset of the next page
     bool                  m_songsMore       = false;
     std::atomic<bool>     m_queueingSongs{false};     ///< QueueSongs actions are adding a playlist
@@ -597,7 +609,7 @@ private:
     /// Play the loaded songs from row on as a plain track list, for a list with no context.
     bool playSongList(int row);
     /// Play a song of the open playlist in its context, by position where it has one.
-    bool playInOpenPlaylist(const SongInfo& song);
+    bool playInOpenPlaylist(const SongList::Song& song);
     void notePlaylistUsed(const std::string& context_uri);
 
     AlbumArt m_nextAlbumArt; ///< Album art for the next track (pre-loaded for caching)

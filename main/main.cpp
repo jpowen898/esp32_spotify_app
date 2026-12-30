@@ -407,6 +407,16 @@ static void ui_queue_playlist_cb(void)
     sp.queueOpenPlaylist();
 }
 
+static bool ui_get_song_cb(int index, ui_song_row_t* row)
+{
+    return sp.songText(index, &row->name, &row->artist);
+}
+
+static const lv_img_dsc_t* ui_get_thumb_cb(int index)
+{
+    return sp.songThumbnail(index);
+}
+
 static void ui_set_volume_cb(int percent)
 {
     volume_from_arc = percent;
@@ -515,6 +525,8 @@ extern "C" void app_main(void)
         .visible_songs   = ui_visible_songs_cb,
         .play_playlist   = ui_play_playlist_cb,
         .queue_playlist  = ui_queue_playlist_cb,
+        .get_song        = ui_get_song_cb,
+        .get_thumb       = ui_get_thumb_cb,
     };
     ui_playlists_init(&playlist_callbacks);
 

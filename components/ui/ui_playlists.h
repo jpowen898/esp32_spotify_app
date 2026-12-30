@@ -5,7 +5,9 @@
  * Fills the playlist list and the song list of an open playlist, which SquareLine only provides
  * as empty containers. Songs arrive a page at a time: the song list asks for the next page when it
  * is scrolled near its last row, and reports which rows are on screen so their album thumbnails
- * can be loaded. Plain LVGL with no knowledge of Spotify; call everything with the LVGL lock held.
+ * can be loaded. Only the rows on screen exist: as the list scrolls they are rebound to other
+ * songs, whose text and thumbnail they fetch through get_song and get_thumb. Plain LVGL with no
+ * knowledge of Spotify; call everything with the LVGL lock held.
  */
 
 #ifndef UI_PLAYLISTS_H
@@ -42,6 +44,10 @@ extern "C"
         /// Play or Shuffle tapped. Returns whether playback starts; then Now Playing is shown.
         bool (*play_playlist)(bool shuffle);
         void (*queue_playlist)(void); ///< The add-to-queue button of the playlist tapped
+        /// Fill row with the text of song index; the strings are copied before the next call.
+        bool (*get_song)(int index, ui_song_row_t* row);
+        /// The thumbnail of song index, or NULL for the placeholder.
+        const lv_img_dsc_t* (*get_thumb)(int index);
     } ui_playlists_callbacks_t;
 
     /** Restyle the generated screens and remove their sample rows. Call once, after ui_init(). */
@@ -57,13 +63,11 @@ extern "C"
     void ui_songs_clear(const char* title);
 
     /**
-     * Add song rows to the end of the list. more says whether further pages exist, in which case
-     * the list shows that it is loading and asks for them through load_more.
+     * Add count songs to the end of the list; get_song must know them by now. more says whether
+     * further pages exist, in which case the list shows that it is loading and asks for them
+     * through load_more.
      */
-    void ui_songs_append(const ui_song_row_t* rows, int count, bool more);
-
-    /** Add song rows while a page is still going in: no change to the end of the list. */
-    void ui_songs_add_rows(const ui_song_row_t* rows, int count);
+    void ui_songs_append(int count, bool more);
 
     /** Show that the songs could not be loaded; tapping the footer asks for them again. */
     void ui_songs_set_failed(void);
@@ -75,10 +79,14 @@ extern "C"
     int ui_songs_count(void);
 
     /**
-     * Show img as the thumbnail of a song row, or the placeholder when img is NULL. img must stay
-     * valid until the row gets another thumbnail or the list is cleared.
+     * Show img as the thumbnail of song row, or the placeholder when img is NULL, if that row is on
+     * screen; get_thumb supplies it when the row scrolls into view later. img must stay valid
+     * until the row gets another thumbnail or the list is cleared.
      */
     void ui_songs_set_thumb(int row, const lv_img_dsc_t* img);
+
+    /** The title song row shows, or NULL when that row is not on screen. For tests. */
+    const char* ui_songs_title(int row);
 
 #ifdef __cplusplus
 }

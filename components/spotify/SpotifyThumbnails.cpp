@@ -32,14 +32,22 @@ bool SpotifyThumbnails::setWindow(int first, int last)
 
 void SpotifyThumbnails::clear()
 {
-    m_rows.clear();
+    std::vector<Row, PsramAllocator<Row>>().swap(m_rows);
+    m_urls.clear();
     m_first = -1;
     m_last  = -1;
 }
 
 void SpotifyThumbnails::addRow(const std::string& url)
 {
-    m_rows.push_back(Row{url});
+    m_rows.push_back(Row{m_urls.add(url)});
+}
+
+const lv_img_dsc_t* SpotifyThumbnails::thumbnail(int row) const
+{
+    if (row < 0 || row >= static_cast<int>(m_rows.size()) || m_rows[row].slot < 0)
+        return nullptr;
+    return &m_slots[m_rows[row].slot].dsc;
 }
 
 bool SpotifyThumbnails::allocate()
@@ -71,7 +79,7 @@ bool SpotifyThumbnails::allocate()
     return true;
 }
 
-int SpotifyThumbnails::findSlot(const std::string& url) const
+int SpotifyThumbnails::findSlot(const char* url) const
 {
     for (int i = 0; i < CACHE_SLOTS; i++)
     {
@@ -130,14 +138,15 @@ bool SpotifyThumbnails::service()
     }
     for (int i = first; i <= last; i++)
     {
-        Row& row = m_rows[i];
-        if (row.slot >= 0 || row.failed || row.url.empty())
+        Row&        row = m_rows[i];
+        const char* url = m_urls.get(row.url);
+        if (row.slot >= 0 || row.failed || url[0] == '\0')
             continue;
-        const int slot = findSlot(row.url);
+        const int slot = findSlot(url);
         if (slot >= 0)
             assign(i, slot);
         else if (missing.empty())
-            missing = row.url;
+            missing = url;
     }
     ui_lvgl_unlock();
     if (missing.empty())
@@ -159,7 +168,7 @@ bool SpotifyThumbnails::service()
     {
         // The server answered, so asking again would get the same image or error.
         for (Row& row : m_rows)
-            row.failed = row.failed || row.url == missing;
+            row.failed = row.failed || missing == m_urls.get(row.url);
     }
     else if (first >= 0 && first <= last)
     {
@@ -182,7 +191,7 @@ bool SpotifyThumbnails::service()
         memcpy((void*) slot.dsc.data, m_decoded, THUMB_BYTES);
         for (int i = first; i <= last; i++)
         {
-            if (m_rows[i].url == missing)
+            if (missing == m_urls.get(m_rows[i].url))
                 assign(i, victim);
         }
     }

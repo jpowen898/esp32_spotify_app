@@ -61,10 +61,9 @@ const char*    LIKED_SONGS_ID           = "spotify:collection:liked";
 const char*    RECENTLY_PLAYED_ID       = "spotify:collection:recently_played";
 const int      PLAYLISTS_PAGE           = 50;   ///< The most me/playlists returns at once
 const int      SONGS_PAGE               = 20;   ///< Songs per page of an open playlist
-const size_t   ROWS_PER_LOCK            = 3;    ///< Song rows added per hold of the UI lock
 const int      PLAY_LIST_MAX            = 50;   ///< Tracks sent when a list has no context
 const int      QUEUE_ALL_MAX            = 20;   ///< Songs the queue button adds
-const size_t   MAX_SONGS                = 1000; ///< Song rows an open playlist shows at most
+const size_t   MAX_SONGS                = 1000; ///< Songs an open playlist loads at most
 const int      PAGE_RETRIES             = 3;    ///< Retries of a failed playlist or song page
 const int64_t  RETRY_US                 = 5 * 1000 * 1000;  ///< First wait; it doubles each retry
 const int64_t  RATE_LIMITED_RETRY_US    = 30 * 1000 * 1000; ///< Wait after an HTTP 429
@@ -1576,7 +1575,7 @@ bool Spotify::playSong(int row)
         playInOpenPlaylist(m_songs[row]);
     return requestQueue();
 }
-bool Spotify::playInOpenPlaylist(const SongInfo& song)
+bool Spotify::playInOpenPlaylist(const SongList::Song& song)
 {
     if (song.position < 0)
         return play(song.uri, m_activePlaylistId);
@@ -1592,7 +1591,7 @@ bool Spotify::playSongList(int row)
 {
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::Play, m_verbose};
     for (size_t i = row; i < m_songs.size() && i < static_cast<size_t>(row + PLAY_LIST_MAX); i++)
-        action->str_param += (action->str_param.empty() ? "" : " ") + m_songs[i].uri;
+        action->str_param += std::string(action->str_param.empty() ? "" : " ") + m_songs[i].uri;
     QUEUE_ACTION(action);
     updateCurrentlyPlaying();
     return updatePlaybackState();
@@ -1618,7 +1617,7 @@ bool Spotify::queueOpenPlaylist()
         return false;
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::QueueSongs, m_verbose};
     for (size_t i = 0; i < m_songs.size() && i < static_cast<size_t>(QUEUE_ALL_MAX); i++)
-        action->str_param += (action->str_param.empty() ? "" : " ") + m_songs[i].uri;
+        action->str_param += std::string(action->str_param.empty() ? "" : " ") + m_songs[i].uri;
     if (queueAction(action))
         return true;
     m_queueingSongs = false;
@@ -1630,6 +1629,19 @@ bool Spotify::queueSong(int row)
         return false;
     addToQueue(m_songs[row].uri);
     return requestQueue();
+}
+bool Spotify::songText(int index, const char** name, const char** artist) const
+{
+    if (index < 0 || index >= static_cast<int>(m_songs.size()))
+        return false;
+    const SongList::Song song = m_songs[index];
+    *name                     = song.name;
+    *artist                   = song.artist;
+    return true;
+}
+const lv_img_dsc_t* Spotify::songThumbnail(int index) const
+{
+    return m_thumbnails.thumbnail(index);
 }
 void Spotify::setVisibleSongs(int first, int last)
 {
@@ -1912,52 +1924,32 @@ void Spotify::fetchSongsPage(uint32_t generation)
     }
 
     // A few rows per lock, so the screen keeps drawing and scrolling while a page goes in.
-    int64_t longestUs = 0;
-    for (size_t done = 0;;)
+    // Only the rows on screen exist, so a whole page goes in under one hold of the lock.
+    ui_lvgl_lock(-1);
+    const int64_t start = esp_timer_get_time();
+    // A second request for the same page, such as a retry racing a tap, adds nothing.
+    if (generation != m_songsGeneration || m_songsNextOffset != offset)
     {
-        ui_lvgl_lock(-1);
-        const int64_t start = esp_timer_get_time();
-        // A second request for the same page, such as a retry racing a tap, adds nothing.
-        if (generation != m_songsGeneration || m_songsNextOffset != offset)
-        {
-            ui_lvgl_unlock();
-            return;
-        }
-        const size_t end   = std::min(songs.size(), done + ROWS_PER_LOCK);
-        const bool   last  = end == songs.size();
-        const size_t first = m_songs.size();
-        for (size_t i = done; i < end; i++)
-        {
-            m_thumbnails.addRow(thumbnails[i]);
-            m_songs.push_back(std::move(songs[i]));
-        }
-        std::vector<ui_song_row_t> rows;
-        for (size_t i = first; i < m_songs.size(); i++)
-            rows.push_back({m_songs[i].name.c_str(), m_songs[i].artist.c_str()});
-        if (last)
-        {
-            m_songsNextOffset = offset + count;
-            m_songsMore       = more;
-        }
-        if (last)
-        {
-            ui_songs_append(rows.data(), rows.size(), more);
-            if (limited)
-                ui_songs_set_limited(MAX_SONGS);
-        }
-        else
-            ui_songs_add_rows(rows.data(), rows.size());
-        if (last && songs.empty() && more)
-            loadMoreSongs(); // a page of only removed tracks: the list cannot scroll to ask
         ui_lvgl_unlock();
-        longestUs = std::max(longestUs, esp_timer_get_time() - start);
-        if (last)
-            break;
-        done = end;
-        vTaskDelay(1);
+        return;
     }
-    ESP_LOGI(TAG, "Added %d song rows, holding the UI lock for at most %d ms",
-             static_cast<int>(songs.size()), static_cast<int>(longestUs / 1000));
+    for (size_t i = 0; i < songs.size(); i++)
+    {
+        m_thumbnails.addRow(thumbnails[i]);
+        m_songs.add(songs[i].name, songs[i].artist, songs[i].uri, songs[i].position);
+    }
+    m_songsNextOffset = offset + count;
+    m_songsMore       = more;
+    ui_songs_append(songs.size(), more);
+    if (limited)
+        ui_songs_set_limited(MAX_SONGS);
+    if (songs.empty() && more)
+        loadMoreSongs(); // a page of only removed tracks: the list cannot scroll to ask
+    const int     total  = m_songs.size();
+    const int64_t heldUs = esp_timer_get_time() - start;
+    ui_lvgl_unlock();
+    ESP_LOGI(TAG, "Added %d songs, %d in all, holding the UI lock for %d ms",
+             static_cast<int>(songs.size()), total, static_cast<int>(heldUs / 1000));
 }
 void Spotify::printPlaylists()
 {
@@ -1978,9 +1970,17 @@ void Spotify::printSongs()
     printf("Open playlist %s: %d songs loaded, %d rows on screen, next offset %d, %s\n",
            m_openPlaylistId.c_str(), static_cast<int>(m_songs.size()), ui_songs_count(),
            m_songsNextOffset, m_songsMore ? "more to load" : "all loaded");
+    // The first and last songs only: printing thousands would hold the UI lock for seconds.
     for (size_t i = 0; i < m_songs.size(); i++)
-        printf("%4d  %s - %s\n", static_cast<int>(i + 1), m_songs[i].name.c_str(),
-               m_songs[i].artist.c_str());
+    {
+        if (i == 10 && m_songs.size() > 20)
+        {
+            printf("  ...\n");
+            i = m_songs.size() - 10;
+        }
+        printf("%4d  %s - %s\n", static_cast<int>(i + 1), m_songs[i].name, m_songs[i].artist);
+    }
+    printf("Songs take %d KB of PSRAM\n", static_cast<int>(m_songs.bytes() / 1024));
     m_thumbnails.printStats();
     ui_lvgl_unlock();
 }

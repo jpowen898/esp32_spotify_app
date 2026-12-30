@@ -17,6 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
+#include <PsramAllocator.hpp>
 #include "esp_http_client.h"
 #include "lvgl.h"
 
@@ -40,6 +41,8 @@ public:
      */
     bool service();
 
+    /** The thumbnail shown on row, or nullptr when it has none. UI lock held. */
+    const lv_img_dsc_t* thumbnail(int row) const;
     /** Print the cache and connection statistics. */
     void printStats() const;
 
@@ -52,13 +55,13 @@ private:
     };
     struct Row
     {
-        std::string url;
-        int         slot   = -1;
-        bool        failed = false;
+        uint32_t url; ///< Offset in m_urls
+        int16_t  slot   = -1;
+        bool     failed = false;
     };
 
     bool allocate();
-    int  findSlot(const std::string& url) const;
+    int  findSlot(const char* url) const;
     int  chooseVictim(int first, int last) const;
     void assign(int row, int slot);
     enum class Result
@@ -71,11 +74,12 @@ private:
     bool             decode();
     static esp_err_t onHttpEvent(esp_http_client_event_t* event);
 
-    std::array<Slot, CACHE_SLOTS> m_slots;
-    std::vector<Row>              m_rows;
-    std::atomic<int>              m_first{-1};
-    std::atomic<int>              m_last{-1};
-    uint32_t                      m_tick = 0;
+    std::array<Slot, CACHE_SLOTS>         m_slots;
+    std::vector<Row, PsramAllocator<Row>> m_rows; ///< One per song row, in PSRAM
+    PsramStrings                          m_urls; ///< Image URLs of the rows
+    std::atomic<int>                      m_first{-1};
+    std::atomic<int>                      m_last{-1};
+    uint32_t                              m_tick = 0;
 
     uint8_t*                 m_pixels        = nullptr; ///< CACHE_SLOTS thumbnails, in PSRAM
     uint8_t*                 m_decoded       = nullptr; ///< One decoded thumbnail, in PSRAM

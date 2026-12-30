@@ -21,21 +21,36 @@
 #define LIST_TOP_PAD 80 // keeps the title clear of the back button
 #define LIST_BOTTOM_PAD 100
 #define FIRST_PLAYLIST_CHILD 1              // child 0 of the playlists container is the title panel
-#define FIRST_SONG_CHILD 1                  // child 0 of the songs container is the title panel
 #define LOAD_AHEAD_PX (8 * SONG_ROW_HEIGHT) // ask for the next page this close to the end
 #define THUMB_MARGIN_ROWS 2 // thumbnails also load for this many rows above and below the screen
+// Song rows that exist: enough for the 360 px list plus THUMB_MARGIN_ROWS above and below.
+#define SONG_POOL_ROWS 14
 #define ROW_BORDER_COLOR 0x413C3C
 #define THUMB_PLACEHOLDER_COLOR 0x2A2828
 
 static ui_playlists_callbacks_t s_callbacks;
 static int                      s_playlist_count;
 static int                      s_song_count;
-static lv_obj_t*                s_songs_footer; // last child of the songs container
-static bool                     s_more;         // further song pages exist
-static bool                     s_more_asked;   // load_more was called for the current end
-static bool                     s_failed;       // the footer offers to load the songs again
+static lv_obj_t*                s_songs_footer;
+static lv_obj_t*                s_songs_end;  // empty object that marks the bottom of the content
+static bool                     s_more;       // further song pages exist
+static bool                     s_more_asked; // load_more was called for the current end
+static bool                     s_failed;     // the footer offers to load the songs again
 static int                      s_visible_first = -1;
 static int                      s_visible_last  = -1;
+
+/// A song row, rebound to whichever song scrolls into its place.
+typedef struct
+{
+    lv_obj_t* row;
+    lv_obj_t* thumb;
+    lv_obj_t* name;
+    lv_obj_t* artist;
+    int       index; // song shown, or -1
+} song_slot_t;
+
+/// Song index i is always shown by slot i % SONG_POOL_ROWS, so scrolling a row rebinds one slot.
+static song_slot_t s_slots[SONG_POOL_ROWS];
 
 // Shared styles: rows are added a page at a time, and local styles make each row ~8 ms slower.
 static lv_style_t s_row_style;
@@ -155,8 +170,9 @@ static void playlist_clicked(lv_event_t* e)
 
 static void song_clicked(lv_event_t* e)
 {
-    if (s_callbacks.play_song)
-        s_callbacks.play_song((int) (intptr_t) lv_event_get_user_data(e));
+    const song_slot_t* slot = lv_event_get_user_data(e);
+    if (slot->index >= 0 && slot->index < s_song_count && s_callbacks.play_song)
+        s_callbacks.play_song(slot->index);
 }
 
 static void play_playlist_clicked(lv_event_t* e)
@@ -182,27 +198,81 @@ static void queue_playlist_clicked(lv_event_t* e)
 
 static void queue_clicked(lv_event_t* e)
 {
-    if (s_callbacks.queue_song)
-        s_callbacks.queue_song((int) (intptr_t) lv_event_get_user_data(e));
+    const song_slot_t* slot = lv_event_get_user_data(e);
+    if (slot->index >= 0 && slot->index < s_song_count && s_callbacks.queue_song)
+        s_callbacks.queue_song(slot->index);
 }
 
-/// Report the rows on screen, and when ask_more is set ask for the next page if the end is near.
+static lv_coord_t song_pitch(void)
+{
+    return SONG_ROW_HEIGHT + lv_obj_get_style_pad_row(ui_Songs_Container, LV_PART_MAIN);
+}
+
+/// Y of song row index in the list's content, below the title panel that the flex layout places.
+static lv_coord_t song_row_y(int index)
+{
+    return lv_obj_get_style_height(ui_Playlist_Title_Panel, LV_PART_MAIN) +
+           lv_obj_get_style_pad_row(ui_Songs_Container, LV_PART_MAIN) + index * song_pitch();
+}
+
+static void set_thumb_src(lv_obj_t* thumb, const lv_img_dsc_t* img)
+{
+    // A NULL source keeps the image's size and draws LVGL's "No data" box; a transparent image of
+    // the same size leaves the placeholder background showing instead.
+    static const uint8_t      clear_pixels[(UI_THUMB_SIZE + 7) / 8 * UI_THUMB_SIZE];
+    static const lv_img_dsc_t placeholder = {
+        .header    = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = UI_THUMB_SIZE, .h = UI_THUMB_SIZE},
+        .data_size = sizeof(clear_pixels),
+        .data      = clear_pixels,
+    };
+    lv_img_set_src(thumb, img ? img : &placeholder); // the style's fixed size wins
+}
+
+/// Show song index in a slot, or hide the slot when there is no such song.
+static void bind_slot(song_slot_t* slot, int index)
+{
+    slot->index = index;
+    if (index >= s_song_count)
+    {
+        lv_obj_add_flag(slot->row, LV_OBJ_FLAG_HIDDEN);
+        return;
+    }
+    ui_song_row_t song = {"", ""};
+    if (s_callbacks.get_song)
+        s_callbacks.get_song(index, &song);
+    lv_label_set_text(slot->name, song.name);
+    lv_label_set_text(slot->artist, song.artist);
+    set_thumb_src(slot->thumb, s_callbacks.get_thumb ? s_callbacks.get_thumb(index) : NULL);
+    lv_obj_set_y(slot->row, song_row_y(index));
+    lv_obj_clear_flag(slot->row, LV_OBJ_FLAG_HIDDEN);
+}
+
+/**
+ * Bind the row slots to the songs on screen plus a margin, report those songs, and when
+ * ask_more is set ask for the next page if the end is near.
+ */
 static void check_songs_window(bool ask_more)
 {
-    if (s_song_count == 0)
-        return;
-
     lv_obj_t*        container = ui_Songs_Container;
-    const lv_coord_t first_y   = lv_obj_get_y(lv_obj_get_child(container, FIRST_SONG_CHILD));
-    const lv_coord_t pitch = SONG_ROW_HEIGHT + lv_obj_get_style_pad_row(container, LV_PART_MAIN);
+    const lv_coord_t first_y   = song_row_y(0);
+    const lv_coord_t pitch     = song_pitch();
     const lv_coord_t view_top =
         lv_obj_get_scroll_y(container) - lv_obj_get_style_pad_top(container, LV_PART_MAIN);
     const lv_coord_t view_bottom = view_top + lv_obj_get_height(container);
 
-    int first = (view_top - first_y) / pitch - THUMB_MARGIN_ROWS;
-    int last  = (view_bottom - first_y) / pitch + THUMB_MARGIN_ROWS;
-    first     = LV_CLAMP(0, first, s_song_count - 1);
-    last      = LV_CLAMP(0, last, s_song_count - 1);
+    int first = LV_MAX(0, (view_top - first_y) / pitch - THUMB_MARGIN_ROWS);
+    for (int index = first; index < first + SONG_POOL_ROWS; index++)
+    {
+        song_slot_t* slot = &s_slots[index % SONG_POOL_ROWS];
+        if (slot->index != index)
+            bind_slot(slot, index);
+    }
+    if (s_song_count == 0)
+        return;
+
+    int last = (view_bottom - first_y) / pitch + THUMB_MARGIN_ROWS;
+    first    = LV_CLAMP(0, first, s_song_count - 1);
+    last     = LV_CLAMP(0, last, s_song_count - 1);
     if ((first != s_visible_first || last != s_visible_last) && s_callbacks.visible_songs)
     {
         s_visible_first = first;
@@ -241,7 +311,40 @@ static void set_footer(const char* text)
         return;
     }
     lv_label_set_text(s_songs_footer, text);
+    lv_obj_set_pos(s_songs_footer, (ROW_WIDTH - PLAYLIST_LABEL_WIDTH) / 2,
+                   song_row_y(s_song_count));
     lv_obj_clear_flag(s_songs_footer, LV_OBJ_FLAG_HIDDEN);
+}
+
+static void create_song_slot(song_slot_t* slot)
+{
+    // Rows are placed by hand at their song's position, outside the container's flex layout.
+    slot->index = -1;
+    slot->row   = create_row(ui_Songs_Container, &s_song_row_style);
+    lv_obj_add_flag(slot->row, LV_OBJ_FLAG_IGNORE_LAYOUT | LV_OBJ_FLAG_HIDDEN);
+    lv_obj_add_event_cb(slot->row, song_clicked, LV_EVENT_CLICKED, slot);
+
+    slot->thumb = lv_img_create(slot->row);
+    lv_obj_add_style(slot->thumb, &s_thumb_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+
+    lv_obj_t* labels = lv_obj_create(slot->row);
+    lv_obj_remove_style_all(labels);
+    lv_obj_add_style(labels, &s_labels_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_clear_flag(labels, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
+    slot->name = lv_label_create(labels);
+    lv_obj_add_style(slot->name, &s_song_label_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_label_set_long_mode(slot->name, LV_LABEL_LONG_DOT);
+
+    slot->artist = lv_label_create(labels);
+    lv_obj_add_style(slot->artist, &s_artist_label_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_label_set_long_mode(slot->artist, LV_LABEL_LONG_DOT);
+
+    lv_obj_t* queue = lv_btn_create(slot->row);
+    lv_obj_add_style(queue, &s_queue_style, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_style(queue, &s_queue_pressed_style, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_clear_flag(queue, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_add_event_cb(queue, queue_clicked, LV_EVENT_CLICKED, slot);
 }
 
 void ui_playlists_init(const ui_playlists_callbacks_t* callbacks)
@@ -268,7 +371,17 @@ void ui_playlists_init(const ui_playlists_callbacks_t* callbacks)
     lv_obj_add_event_cb(ui_Queue_Playlist_Btn, queue_playlist_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_Playlists_Screen, playlists_loaded, LV_EVENT_SCREEN_LOADED, NULL);
 
+    for (int i = 0; i < SONG_POOL_ROWS; i++)
+        create_song_slot(&s_slots[i]);
+
+    s_songs_end = lv_obj_create(ui_Songs_Container);
+    lv_obj_remove_style_all(s_songs_end);
+    lv_obj_set_size(s_songs_end, 1, 1);
+    lv_obj_add_flag(s_songs_end, LV_OBJ_FLAG_IGNORE_LAYOUT);
+    lv_obj_clear_flag(s_songs_end, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
+
     s_songs_footer = lv_label_create(ui_Songs_Container);
+    lv_obj_add_flag(s_songs_footer, LV_OBJ_FLAG_IGNORE_LAYOUT);
     lv_obj_set_width(s_songs_footer, PLAYLIST_LABEL_WIDTH);
     lv_obj_set_style_pad_ver(s_songs_footer, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_align(s_songs_footer, LV_TEXT_ALIGN_CENTER,
@@ -321,11 +434,13 @@ bool ui_playlists_open(int row)
 void ui_songs_clear(const char* title)
 {
     lv_label_set_text(ui_Playlist_Title_Name_Label, title);
-    while (s_song_count > 0)
+    s_song_count = 0;
+    for (int i = 0; i < SONG_POOL_ROWS; i++)
     {
-        s_song_count--;
-        lv_obj_del(lv_obj_get_child(ui_Songs_Container, FIRST_SONG_CHILD + s_song_count));
+        s_slots[i].index = -1;
+        lv_obj_add_flag(s_slots[i].row, LV_OBJ_FLAG_HIDDEN);
     }
+    lv_obj_set_y(s_songs_end, song_row_y(0));
     s_more       = true;
     s_more_asked = true; // the first page is requested by whoever opened the playlist
     s_failed     = false;
@@ -336,52 +451,21 @@ void ui_songs_clear(const char* title)
     lv_obj_scroll_to_y(ui_Songs_Container, 0, LV_ANIM_OFF);
 }
 
-void ui_songs_add_rows(const ui_song_row_t* rows, int count)
+void ui_songs_append(int count, bool more)
 {
-    for (int i = 0; i < count; i++)
+    for (int i = 0; i < SONG_POOL_ROWS; i++)
     {
-        const int index = s_song_count + i;
-        lv_obj_t* row   = create_row(ui_Songs_Container, &s_song_row_style);
-        lv_obj_add_event_cb(row, song_clicked, LV_EVENT_CLICKED, (void*) (intptr_t) index);
-
-        lv_obj_t* thumb = lv_img_create(row);
-        lv_obj_add_style(thumb, &s_thumb_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-
-        lv_obj_t* labels = lv_obj_create(row);
-        lv_obj_remove_style_all(labels);
-        lv_obj_add_style(labels, &s_labels_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_clear_flag(labels, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-
-        lv_obj_t* song = lv_label_create(labels);
-        lv_obj_add_style(song, &s_song_label_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_label_set_long_mode(song, LV_LABEL_LONG_DOT);
-        lv_label_set_text(song, rows[i].name);
-
-        lv_obj_t* artist = lv_label_create(labels);
-        lv_obj_add_style(artist, &s_artist_label_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_label_set_long_mode(artist, LV_LABEL_LONG_DOT);
-        lv_label_set_text(artist, rows[i].artist);
-
-        lv_obj_t* queue = lv_btn_create(row);
-        lv_obj_add_style(queue, &s_queue_style, LV_PART_MAIN | LV_STATE_DEFAULT);
-        lv_obj_add_style(queue, &s_queue_pressed_style, LV_PART_MAIN | LV_STATE_PRESSED);
-        lv_obj_clear_flag(queue, LV_OBJ_FLAG_SCROLLABLE);
-        lv_obj_add_event_cb(queue, queue_clicked, LV_EVENT_CLICKED, (void*) (intptr_t) index);
+        if (s_slots[i].index >= s_song_count)
+            s_slots[i].index = -1; // hidden for want of a song, which may exist now
     }
     s_song_count += count;
-    lv_obj_move_foreground(s_songs_footer);
-    lv_obj_update_layout(ui_Songs_Container);
-    check_songs_window(false);
-}
-
-void ui_songs_append(const ui_song_row_t* rows, int count, bool more)
-{
     s_more       = more;
     s_more_asked = false;
     s_failed     = false;
     lv_obj_clear_flag(s_songs_footer, LV_OBJ_FLAG_CLICKABLE);
-    set_footer(more ? "Loading..." : (s_song_count + count == 0 ? "No songs" : NULL));
-    ui_songs_add_rows(rows, count);
+    lv_obj_set_y(s_songs_end, song_row_y(s_song_count));
+    set_footer(more ? "Loading..." : (s_song_count == 0 ? "No songs" : NULL));
+    lv_obj_update_layout(ui_Songs_Container);
     check_songs_window(true);
 }
 
@@ -409,17 +493,15 @@ int ui_songs_count(void)
 
 void ui_songs_set_thumb(int row, const lv_img_dsc_t* img)
 {
-    // A NULL source keeps the image's size and draws LVGL's "No data" box; a transparent image of
-    // the same size leaves the placeholder background showing instead.
-    static const uint8_t      clear_pixels[(UI_THUMB_SIZE + 7) / 8 * UI_THUMB_SIZE];
-    static const lv_img_dsc_t placeholder = {
-        .header    = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = UI_THUMB_SIZE, .h = UI_THUMB_SIZE},
-        .data_size = sizeof(clear_pixels),
-        .data      = clear_pixels,
-    };
-    if (row < 0 || row >= s_song_count)
-        return;
-    lv_obj_t* thumb =
-        lv_obj_get_child(lv_obj_get_child(ui_Songs_Container, FIRST_SONG_CHILD + row), 0);
-    lv_img_set_src(thumb, img ? img : &placeholder); // the style's fixed size wins
+    const song_slot_t* slot = &s_slots[(row < 0 ? 0 : row) % SONG_POOL_ROWS];
+    if (row >= 0 && row < s_song_count && slot->index == row)
+        set_thumb_src(slot->thumb, img);
+}
+
+const char* ui_songs_title(int row)
+{
+    const song_slot_t* slot = &s_slots[(row < 0 ? 0 : row) % SONG_POOL_ROWS];
+    if (row < 0 || row >= s_song_count || slot->index != row)
+        return NULL;
+    return lv_label_get_text(slot->name);
 }
