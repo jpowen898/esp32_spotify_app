@@ -22,6 +22,7 @@ static lv_obj_t*             s_value;
 static bool                  s_shown;
 static bool                  s_dragging;
 static int                   s_percent;
+static int                   s_step = 1;
 static int                   s_track_min;
 static int                   s_track_max;
 static int                   s_track_value;
@@ -35,6 +36,14 @@ static void set_readout(int percent)
     lv_label_set_text(s_icon, percent == 0   ? LV_SYMBOL_MUTE
                               : percent < 50 ? LV_SYMBOL_VOLUME_MID
                                              : LV_SYMBOL_VOLUME_MAX);
+}
+
+/// Round a level dragged on the arc to the nearest knob detent, keeping both ends reachable.
+static int snap_to_step(int percent)
+{
+    if (s_step <= 1 || percent >= VOLUME_MAX)
+        return percent;
+    return LV_MIN((percent + s_step / 2) / s_step * s_step, VOLUME_MAX);
 }
 
 static void arc_event(lv_event_t* e)
@@ -53,7 +62,9 @@ static void arc_event(lv_event_t* e)
             break;
         case LV_EVENT_VALUE_CHANGED:
         {
-            const int percent = lv_arc_get_value(ui_Now_Playing_Arc);
+            const int percent = snap_to_step(lv_arc_get_value(ui_Now_Playing_Arc));
+            if (percent == s_percent)
+                break;
             set_readout(percent);
             if (s_callbacks.set_volume)
                 s_callbacks.set_volume(percent);
@@ -153,6 +164,11 @@ void ui_volume_hide(void)
     lv_obj_clear_flag(ui_Song_Label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_clear_flag(ui_Artist_Label, LV_OBJ_FLAG_HIDDEN);
     lv_obj_add_flag(s_readout, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_volume_set_step(int percent)
+{
+    s_step = LV_MAX(percent, 1);
 }
 
 bool ui_volume_is_shown(void)

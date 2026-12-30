@@ -223,6 +223,8 @@ public:
      */
     bool seek(int position_ms);
 
+    static constexpr int VOLUME_STEP = 2; ///< Spotify volume change of one knob detent, in percent
+
     /**
      * @brief Change the volume by one knob detent. While the TV is active or nothing is playing,
      * this steps the Cast receiver set by volume_ip; otherwise it changes the Spotify volume.
@@ -237,6 +239,12 @@ public:
      * @return Volume in percent, or -1 while it is unknown or the device has no volume control
      */
     int knobVolume();
+
+    /**
+     * @brief Get the size of one knob detent of the volume the knob controls
+     * @return Step in percent
+     */
+    int knobVolumeStep();
 
     /**
      * @brief Set the volume the knob controls to an absolute level

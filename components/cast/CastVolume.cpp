@@ -138,6 +138,7 @@ void CastVolume::task()
         }
         const CastClient::ReceiverStatus& status = cast.status();
         m_muted                                  = status.muted;
+        m_stepSize                               = std::max(status.step_interval, MIN_STEP);
 
         const int64_t now = nowMs();
         if (turning && now - lastStepMs > TURN_IDLE_MS)
@@ -159,9 +160,8 @@ void CastVolume::task()
             // here and only re-read from the receiver once the knob has rested.
             if (!turning)
                 target = status.level;
-            steps = std::clamp(steps, -MAX_STEPS_PER_SEND, MAX_STEPS_PER_SEND);
-            target =
-                std::clamp(target + steps * std::max(status.step_interval, MIN_STEP), 0.0f, 1.0f);
+            steps      = std::clamp(steps, -MAX_STEPS_PER_SEND, MAX_STEPS_PER_SEND);
+            target     = std::clamp(target + steps * m_stepSize.load(), 0.0f, 1.0f);
             turning    = true;
             lastStepMs = now;
             cast.sendVolume(target);

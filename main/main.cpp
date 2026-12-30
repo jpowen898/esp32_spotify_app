@@ -74,6 +74,7 @@ static void extend_volume_overlay()
 /// level dragged there. Runs every pass of ui_update_task, which spaces those sends out.
 static void update_volume_overlay()
 {
+    ui_volume_set_step(sp.knobVolumeStep());
     int volume = sp.knobVolume();
     if (volume >= 0 && volume_from_arc >= 0)
     {
@@ -512,6 +513,28 @@ static bool volume_unsupported()
     return sp.knobVolume() < 0 && !CastVolume::getInstance().isConfigured();
 }
 
+/// Act on one encoder detent: step the volume on Now Playing, scroll a list screen, and buzz.
+static void on_encoder_detent(int direction)
+{
+    lv_obj_t* act_scr = lv_scr_act();
+    bool      refused = false;
+    if (act_scr == ui_Now_Playing_Screen)
+    {
+        if (is_wifi_connected())
+        {
+            const bool changed = sp.changeVolume(direction * Spotify::VOLUME_STEP);
+            if (changed)
+                extend_volume_overlay();
+            refused = !changed && volume_unsupported();
+        }
+    }
+    else if (is_list_screen(act_scr))
+    {
+        scroll_accumulator -= direction * 50; // clockwise moves down the list
+    }
+    haptic_knob_feedback(refused);
+}
+
 static void user_encoder_loop_task(void* arg)
 {
     while (1)
@@ -519,42 +542,10 @@ static void user_encoder_loop_task(void* arg)
         EventBits_t even =
             xEventGroupWaitBits(knob_even_, BIT_EVEN_ALL, pdTRUE, pdFALSE, pdMS_TO_TICKS(5000));
 
-        // get active screen lvgl object
-        lv_obj_t* act_scr = lv_scr_act();
-
-        // counter-clockwise encoder tick
         if (READ_BIT(even, 0))
-        {
-            // change volume only on Now Playing screen
-            if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
-            {
-                const bool changed = sp.changeVolume(-2);
-                if (changed)
-                    extend_volume_overlay();
-                haptic_volume_feedback(changed, !changed && volume_unsupported());
-            }
-            else if (is_list_screen(act_scr))
-            {
-                scroll_accumulator += 50;
-            }
-        }
-
-        // clockwise encoder tick
+            on_encoder_detent(-1); // counter-clockwise
         if (READ_BIT(even, 1))
-        {
-            // change volume only on Now Playing screen
-            if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
-            {
-                const bool changed = sp.changeVolume(2);
-                if (changed)
-                    extend_volume_overlay();
-                haptic_volume_feedback(changed, !changed && volume_unsupported());
-            }
-            else if (is_list_screen(act_scr))
-            {
-                scroll_accumulator -= 50;
-            }
-        }
+            on_encoder_detent(1); // clockwise
     }
 }
 

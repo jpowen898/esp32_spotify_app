@@ -1433,6 +1433,15 @@ int Spotify::knobVolume()
     }
     return m_playbackState.supports_volume ? m_desiredVolume.load() : -1;
 }
+int Spotify::knobVolumeStep()
+{
+    CastVolume& cast = CastVolume::getInstance();
+    if (m_knobDrivesCast && cast.isReady())
+    {
+        return std::max(1, static_cast<int>(std::lround(cast.stepSize() * 100.0f)));
+    }
+    return VOLUME_STEP;
+}
 bool Spotify::setKnobVolume(int percent)
 {
     CastVolume& cast = CastVolume::getInstance();

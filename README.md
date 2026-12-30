@@ -110,8 +110,8 @@ its supply rail (GPIO 1, through a 10k/10k divider), which on USB is the USB sup
 report whether the cell is charging. USB arrives through a diode at about 4.33 V, only a little above a full cell, so when the reading is in
 doubt the icon shows a full battery rather than the charging symbol. The level is sampled every 10 seconds, smoothed, and estimated from a typical Li-ion voltage curve.
 
-The knob's buzz comes from its vibration motor (a DRV2605 driver on the touch I2C bus). With `param set volume_buzz 1` and a `reboot`, each
-volume step on the Now Playing screen ticks, and a step on a device without volume control buzzes. It is off by default. The motor runs with
+The knob's buzz comes from its vibration motor (a DRV2605 driver on the touch I2C bus). Each detent of the knob ticks, on every
+screen, and a volume step on a device without volume control buzzes. `param set volume_buzz 0` and a `reboot` turn it off. The motor runs with
 the driver chip's default strength and no calibration, so it may need tuning.
 
 # Wi-Fi and accounts settings
@@ -263,7 +263,7 @@ I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
 ```
 
 - Battery `battery`: raw ADC reading, pin and rail voltage, estimated charge and power source
-- Buzz `buzz 1` (volume step) or `buzz 2` (volume not supported) on the vibration motor
+- Buzz `buzz 1` (knob step) or `buzz 2` (volume not supported) on the vibration motor
 - sta_connect
 - light_sleep
 - Wi-Fi access points and roaming

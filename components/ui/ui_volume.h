@@ -5,7 +5,7 @@
  * While the overlay is shown, the arc around the Now Playing screen stops being the track
  * position and becomes a volume slider, and a readout over the song title gives the level. The
  * application decides when to show it and supplies the level; a drag on the arc or a tap on the
- * readout comes back through the callbacks. Plain LVGL with no knowledge of Spotify. All
+ * readout comes back through the callbacks. A dragged level lands on the same steps as the knob. Plain LVGL with no knowledge of Spotify. All
  * functions must be called with the LVGL lock held.
  */
 
@@ -22,7 +22,7 @@ extern "C"
 
     typedef struct
     {
-        void (*set_volume)(int percent); ///< The arc was dragged to this level
+        void (*set_volume)(int percent); ///< The arc was dragged to this level, a whole step
         void (*dismissed)(void);         ///< The readout was tapped to close the overlay
     } ui_volume_callbacks_t;
 
@@ -41,6 +41,12 @@ extern "C"
  * @brief Hide the overlay and give the arc back to the track position, at the value it had
  */
     void ui_volume_hide(void);
+
+    /**
+ * @brief Set the size of one knob detent in percent. Levels dragged on the arc are rounded to
+ * multiples of it.
+ */
+    void ui_volume_set_step(int percent);
 
     bool ui_volume_is_shown(void);
 

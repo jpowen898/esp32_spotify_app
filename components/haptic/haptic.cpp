@@ -46,7 +46,7 @@ constexpr int MAX_FAILURES   = 3;  // Failed buzzes in a row before the driver g
 
 const char* TAG = "haptic";
 
-params::Param<bool> s_volume_buzz{"volume_buzz", false};
+params::Param<bool> s_volume_buzz{"volume_buzz", true};
 std::mutex          s_mutex; ///< One buzz at a time; guards the state below
 bool                s_ready    = false;
 int                 s_failures = 0;
@@ -93,9 +93,9 @@ int buzz_cmd(int argc, char** argv)
         return 1;
     }
     const int buzz = s_cmd_args.buzz->ival[0];
-    if (buzz != HAPTIC_VOLUME_STEP && buzz != HAPTIC_VOLUME_REFUSED)
+    if (buzz != HAPTIC_KNOB_STEP && buzz != HAPTIC_VOLUME_REFUSED)
     {
-        printf("Buzz 1 is a volume step, buzz 2 a refused volume change\n");
+        printf("Buzz 1 is a knob step, buzz 2 a refused volume change\n");
         return 1;
     }
     if (!haptic_play((haptic_buzz_t) buzz))
@@ -112,7 +112,7 @@ void haptic_init(void)
     gpio_set_level(COPROCESSOR_UART_TX, 1);
     gpio_set_direction(COPROCESSOR_UART_TX, GPIO_MODE_OUTPUT);
 
-    s_cmd_args.buzz = arg_int1(NULL, NULL, "<1|2>", "1: volume step, 2: volume not supported");
+    s_cmd_args.buzz = arg_int1(NULL, NULL, "<1|2>", "1: knob step, 2: volume not supported");
     s_cmd_args.end  = arg_end(1);
     const esp_console_cmd_t cmd = {
         .command        = "buzz",
@@ -131,7 +131,7 @@ bool haptic_play(haptic_buzz_t buzz)
     std::lock_guard<std::mutex> lock(s_mutex);
     if (s_failures >= MAX_FAILURES)
         return false; // The chip stopped answering; do not hold the bus again
-    const uint8_t effect = buzz == HAPTIC_VOLUME_STEP ? EFFECT_SHARP_TICK : EFFECT_BUZZ;
+    const uint8_t effect = buzz == HAPTIC_KNOB_STEP ? EFFECT_SHARP_TICK : EFFECT_BUZZ;
     if (!s_ready)
         s_ready = setup();
     if (!s_ready || !write_reg(REG_WAVESEQ1, effect) || !write_reg(REG_WAVESEQ2, 0) ||
@@ -147,12 +147,8 @@ bool haptic_play(haptic_buzz_t buzz)
     return true;
 }
 
-void haptic_volume_feedback(bool changed, bool unsupported)
+void haptic_knob_feedback(bool refused)
 {
-    if (!s_volume_buzz.get())
-        return;
-    if (changed)
-        haptic_play(HAPTIC_VOLUME_STEP);
-    else if (unsupported)
-        haptic_play(HAPTIC_VOLUME_REFUSED);
+    if (s_volume_buzz.get())
+        haptic_play(refused ? HAPTIC_VOLUME_REFUSED : HAPTIC_KNOB_STEP);
 }

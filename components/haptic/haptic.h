@@ -4,7 +4,7 @@
  *
  * The board has no buzzer; its "buzz" is an LRA vibration motor driven by a DRV2605 on the touch
  * I2C bus (address 0x5A). The chip is set up on first use, so nothing reaches it until a buzz is
- * played. Volume steps buzz only while the volume_buzz param is on (off by default).
+ * played. Knob detents buzz while the volume_buzz param is on, which it is by default.
  */
 
 #pragma once
@@ -18,8 +18,8 @@ extern "C"
 
     typedef enum
     {
-        HAPTIC_VOLUME_STEP = 1, ///< Buzz #1: the volume moved one detent
-        HAPTIC_VOLUME_REFUSED,  ///< Buzz #2: the device in use has no volume control
+        HAPTIC_KNOB_STEP = 1,  ///< Buzz #1: the knob turned one detent
+        HAPTIC_VOLUME_REFUSED, ///< Buzz #2: the device in use has no volume control
     } haptic_buzz_t;
 
     /**
@@ -35,10 +35,10 @@ extern "C"
     bool haptic_play(haptic_buzz_t buzz);
 
     /**
-     * Buzz for a volume detent if the volume_buzz param is on: a step when the volume changed, a
-     * refusal when the device in use has no volume control, nothing otherwise.
+     * Buzz for one knob detent if the volume_buzz param is on: a refusal when the detent asked for
+     * a volume change that the device in use cannot make, a step otherwise.
      */
-    void haptic_volume_feedback(bool changed, bool unsupported);
+    void haptic_knob_feedback(bool refused);
 
 #ifdef __cplusplus
 }

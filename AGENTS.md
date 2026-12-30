@@ -81,7 +81,7 @@ idf.py build
 | `tv_ip`                                                  | TV Cast address, used to wake it and open its Spotify app                |
 | `volume_ip`                                              | Cast receiver whose volume the knob steps while the TV plays             |
 | `roam_rssi`                                              | Signal in dBm below which the knob looks for a stronger access point     |
-| `volume_buzz`                                            | Buzz the vibration motor on each volume step; off by default             |
+| `volume_buzz`                                            | Buzz the vibration motor on each knob detent; on by default              |
 | `dj_mute`                                                | Turn the knob volume to 0 while the Spotify AI DJ talks between tracks   |
 
 A negative value needs `--` before the name: `param set -- roam_rssi -75`.
