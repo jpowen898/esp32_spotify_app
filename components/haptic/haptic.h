@@ -25,11 +25,17 @@ extern "C"
     /** Register the `buzz` console command. Sends nothing to the motor driver. */
     void haptic_init(void);
 
-    /** Play a buzz now, whatever the volume_buzz param says. Blocks for a few I2C writes. */
-    void haptic_play(haptic_buzz_t buzz);
+    /**
+     * Play a buzz now, whatever the volume_buzz param says. Blocks for a few short I2C writes.
+     * Returns false when the motor driver did not answer.
+     */
+    bool haptic_play(haptic_buzz_t buzz);
 
-    /** Buzz for a volume detent if the volume_buzz param is on: a step, or a refusal. */
-    void haptic_volume_feedback(bool changed);
+    /**
+     * Buzz for a volume detent if the volume_buzz param is on: a step when the volume changed, a
+     * refusal when the device in use has no volume control, nothing otherwise.
+     */
+    void haptic_volume_feedback(bool changed, bool unsupported);
 
 #ifdef __cplusplus
 }

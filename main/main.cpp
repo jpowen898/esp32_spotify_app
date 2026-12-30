@@ -419,6 +419,12 @@ static void ui_arc_cb(lv_event_t* e)
     }
 }
 
+/// The device in use has no volume control and the knob drives no Cast receiver.
+static bool volume_unsupported()
+{
+    return sp.knobVolume() < 0 && !CastVolume::getInstance().isConfigured();
+}
+
 static void user_encoder_loop_task(void* arg)
 {
     while (1)
@@ -438,7 +444,7 @@ static void user_encoder_loop_task(void* arg)
                 const bool changed = sp.changeVolume(-2);
                 if (changed)
                     extend_volume_overlay();
-                haptic_volume_feedback(changed);
+                haptic_volume_feedback(changed, !changed && volume_unsupported());
             }
             else if (is_list_screen(act_scr))
             {
@@ -455,7 +461,7 @@ static void user_encoder_loop_task(void* arg)
                 const bool changed = sp.changeVolume(2);
                 if (changed)
                     extend_volume_overlay();
-                haptic_volume_feedback(changed);
+                haptic_volume_feedback(changed, !changed && volume_unsupported());
             }
             else if (is_list_screen(act_scr))
             {
