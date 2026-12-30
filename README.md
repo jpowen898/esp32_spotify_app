@@ -14,11 +14,10 @@ To start build the project and flash the device.
 
 1. Download and install the [esp-idf vscode extension](https://www.waveshare.com/wiki/Install_Espressif_IDF_Plugin_Tutorial) and open this project.
 2. Connect the ESP32 device to your computer via the USB-C connection. Note the WaveShare Knob device has 2 ESP32 chips in it and the orientation you
-connect the USB is how you select which one is connected. This project runs on the ESP32S3 chip in thie device. When you attach the USB-C it will
-enumerate a virtual serial port (on linux it will typically enmerate as `/dev/ttyACM0`)
+   connect the USB is how you select which one is connected. This project runs on the ESP32S3 chip in thie device. When you attach the USB-C it will
+   enumerate a virtual serial port (on linux it will typically enmerate as `/dev/ttyACM0`)
 3. At the bottom of the vscode window you will want to select the `ESP-IDF: Build, Flash and Monitor` icon (this can also be acomplished with the
-`ctrl+E, D` shortcut).
-
+   `ctrl+E, D` shortcut).
 
 Then you will need to connect the device to wifi:
 
@@ -27,7 +26,8 @@ Then you will need to connect the device to wifi:
 3. In the monitor window type the command `param set wifi_ssid <your_wifi_ssid>`, and `param set wifi_password <your_wifi_password>`
 4. Then run the command `reboot`
 5. In your monitor window you will see it go through a boot cycle again, and now you should see the wifi ssid you entered in the params as well as
-some asterisks equal to the length of the password. you entered.
+   some asterisks equal to the length of the password. you entered.
+
 ```
 **************************** Params ***************************
 wifi_ssid = <your_wifi_ssid>
@@ -39,8 +39,10 @@ user1_token =
 user1_refresh =
 ***************************************************************
 ```
+
 6. If the wifi connection is successfull you should see a `WIFI_EVENT_STA_CONNECTED` connected event in the monitor terminal along with a `STA_GOT_IP`
-event and the IP address the device was assigned.
+   event and the IP address the device was assigned.
+
 ```
 I (7550) WIFI: WIFI_EVENT_STA_CONNECTED
 I (7602) wifi:AP's beacon interval = 102400 us, DTIM period = 1
@@ -49,6 +51,7 @@ I (11225) wifi:<ba-add>idx:1 (ifx:0, 0e:ea:14:2b:4a:d2), tid:0, ssn:0, winSize:6
 I (12207) esp_netif_handlers: sta ip: 192.168.2.23, mask: 255.255.255.0, gw: 192.168.2.1
 I (12208) WIFI: STA_GOT_IP:192.168.2.23
 ```
+
 ---
 
 Lastly you will need to link your spotify account: (Placeholder until the account pairing feature is implemented)
@@ -58,7 +61,8 @@ Lastly you will need to link your spotify account: (Placeholder until the accoun
 3. Enter these 4 values into the param system on your device.
 4. Reboot your device.
 5. These values will show up in your param system on boot, but can also be viewed with the `param list` command. Note sensitive tokens and keys will
-appear as asterisks.
+   appear as asterisks.
+
 ```
 **************************** Params ***************************
 wifi_ssid = <your_wifi_ssid>
@@ -75,7 +79,8 @@ user1_refresh = **************************************************
 
 This application has an integrated device console with several helpful debugging commands implemented.
 
-* Help
+- Help
+
 ```
 heap
   Show heap information
@@ -119,9 +124,10 @@ top
   Show task information
 ```
 
-* Reboot `reboot`. Does a system reset on the ESP32
+- Reboot `reboot`. Does a system reset on the ESP32
 
-* Task stats `top`
+- Task stats `top`
+
 ```
 spotify> top
 +----------------------+---------+----------+-------------+----------+-----------+
@@ -145,7 +151,8 @@ spotify> top
 +----------------------+---------+----------+-------------+----------+-----------+
 ```
 
-* Heap tracing
+- Heap tracing
+
 ```
 spotify> heap
 I (8604) HeapInfo: Free heap: 36256 bytes
@@ -153,7 +160,8 @@ I (8605) HeapInfo: Minimum free heap since boot: 17292 bytes
 I (8606) HeapInfo: Largest free block: 22528 bytes
 ```
 
-* ping
+- ping
+
 ```
 spotify> ping 192.168.1.80
 I (340988) WIFI: Pinging Peer with IPv6 addr 192.168.1.80
@@ -167,52 +175,53 @@ I (345990) WIFI:
 I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
 ```
 
-* sta_connect
-* light_sleep
-* Spotify
-    ```
-    Spotify command usage:
-      spotify <action>
-        action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat'
-    ```
-    * Each `spotify` sub command that is run will put the Spotify client into verbose mode for the duration of the test command. This will make the ESP32
+- sta_connect
+- light_sleep
+- Spotify
+  ```
+  Spotify command usage:
+    spotify <action>
+      action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat'
+  ```
+  - Each `spotify` sub command that is run will put the Spotify client into verbose mode for the duration of the test command. This will make the ESP32
     display the raw json responses from the Spotify Web API to the console and can be useful for debugging.
-    * Status `spotify status`
-    * Play song `spotify play`
-    * Pause song `spotify pause`
-    * Next song `spotify next`
-    * Previous song `spotify previous`
-    * Shuffle current playlist `spotify shuffle`
-    * Repeat `spotify repeat`
-    * Update current song and player status `spotify update`
-    * Refresh Token `spotify refreshToken`
-* Param Console Command
-    * List all parameters `param list`
-    ```
-    spotify> param list
-    **************************** Params ***************************
-    wifi_ssid = K2
-    wifi_password = **************
-    client_id = 9ffbd5c2fd4dgf2fdsasdf91dced28c9
-    client_secret = ********************************
-    user1_name = Parker
-    user1_token = **************************************************
-    user1_refresh = **************************************************
-    ***************************************************************
-    ```
-    * Set a parameter `spotify> param set <param_name> <value>`
+  - Status `spotify status`
+  - Play song `spotify play`
+  - Pause song `spotify pause`
+  - Next song `spotify next`
+  - Previous song `spotify previous`
+  - Shuffle current playlist `spotify shuffle`
+  - Repeat `spotify repeat`
+  - Update current song and player status `spotify update`
+  - Refresh Token `spotify refreshToken`
+- Param Console Command
+  - List all parameters `param list`
 
-    ```
-    spotify> param set wifi_ssid MyWiFi
-    spotify> param set wifi_password MySecretPass
-    ```
+  ```
+  spotify> param list
+  **************************** Params ***************************
+  wifi_ssid = K2
+  wifi_password = **************
+  client_id = 9ffbd5c2fd4dgf2fdsasdf91dced28c9
+  client_secret = ********************************
+  user1_name = Parker
+  user1_token = **************************************************
+  user1_refresh = **************************************************
+  ***************************************************************
+  ```
+  - Set a parameter `spotify> param set <param_name> <value>`
 
-    * Save Parameters `spotify> param save <param_name>`. This command indicates that the named param should be updated in memory. If no param name is given it will save all params to memory.
+  ```
+  spotify> param set wifi_ssid MyWiFi
+  spotify> param set wifi_password MySecretPass
+  ```
 
-    * Erase Parameters `spotify> param erase <param_name>`. This command indicates that the named param should be erased from memory. If no param name is given it will erase all params to memory.
+  - Save Parameters `spotify> param save <param_name>`. This command indicates that the named param should be updated in memory. If no param name is given it will save all params to memory.
 
+  - Erase Parameters `spotify> param erase <param_name>`. This command indicates that the named param should be erased from memory. If no param name is given it will erase all params to memory.
 
 ## 🧩 Example Console Session
+
 ```
 I (566) pp: pp rom version: e7ae62f
 I (567) net80211: net80211 rom version: e7ae62f
@@ -295,8 +304,8 @@ I (4201) WIFI: STA_GOT_IP:192.168.2.23
 spotify>
 ```
 
-
 # Squareline Studio UI Project
+
 The UI files were generated by the squareline studio's project in `sq_tudio_prj/`. To modify these files install the latest version of squareline studio and then open the project. After making any changes to the UI select `Export -> Export UI Files`. This will automatically generate the files LVGL files and put them in `components/ui/generated/`. Then simply build the project and flash the device again to get the update UI on the device.
 
 Note: there are some dynamic UI elements which, if updated, need to be manually copied into the correct location in the code. Specifically these elements are the
