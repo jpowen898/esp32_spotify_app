@@ -50,8 +50,14 @@ const char* httpMethodToString(esp_http_client_method_t method)
 }
 bool HttpClient::isJson(const std::string& str)
 {
-    return (!str.empty() && ((str[0] == '{' && str[str.length() - 1] == '}') ||
-                             (str[0] == '[' && str[str.length() - 1] == ']')));
+    static const char* WHITESPACE = " \t\r\n";
+    const size_t       first      = str.find_first_not_of(WHITESPACE);
+    if (first == std::string::npos)
+    {
+        return false;
+    }
+    const size_t last = str.find_last_not_of(WHITESPACE);
+    return (str[first] == '{' && str[last] == '}') || (str[first] == '[' && str[last] == ']');
 }
 
 // Perform GET request and return parsed JSON
@@ -90,9 +96,11 @@ std::unique_ptr<json> HttpClient::performRequest(esp_http_client_method_t method
     m_lastStatusCode                = 0;
     esp_http_client_config_t config = {};
     memset(&config, 0, sizeof(config));
-    config.url                         = url.c_str();
-    config.timeout_ms                  = 10000;
-    config.skip_cert_common_name_check = true; // disable CN check
+    config.url        = url.c_str();
+    config.timeout_ms = 10000;
+    // Leaving the host name check on keeps the TLS server name (SNI) in the handshake, which
+    // accounts.spotify.com needs to route the request.
+    config.skip_cert_common_name_check = false;
 
     esp_http_client_handle_t client = esp_http_client_init(&config);
 

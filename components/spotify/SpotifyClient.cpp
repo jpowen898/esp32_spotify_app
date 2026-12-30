@@ -9,6 +9,14 @@ std::string stringField(const json& object, const char* key)
     return it != object.end() && it->is_string() ? it->get<std::string>() : std::string();
 }
 
+/// Message of a Web API error reply, or an empty string if the reply is not one.
+std::string errorMessage(const json& reply)
+{
+    const auto error = reply.find("error");
+    return error != reply.end() && error->is_object() ? stringField(*error, "message")
+                                                      : std::string();
+}
+
 /// Percent-encode a value for use in a query string or a form body.
 std::string urlEncode(const std::string& text)
 {
@@ -258,29 +266,18 @@ std::unique_ptr<json> SpotifyClient::get(const std::string& api_path)
     }
 
     auto ret_ptr = httpClient.get(BASE_URL + api_path, "Authorization", "Bearer " + getToken());
-    if (ret_ptr && ret_ptr->contains("error"))
+    if (httpClient.lastStatusCode() == HttpStatus_Unauthorized)
     {
-        json& ret = *ret_ptr;
-        if (ret["error"].contains("message"))
+        ESP_LOGI(TAG, "Access token rejected, refreshing token...");
+        if (refreshToken())
         {
-            if (ret["error"]["message"] == "Invalid access token" ||
-                ret["error"]["message"] == "The access token expired" ||
-                ret["error"]["message"] == "Only valid bearer authentication supported")
-            {
-                ESP_LOGI(TAG, "Access token expired, refreshing token...");
-                if (refreshToken())
-                {
-                    ESP_LOGI(TAG, "Token refreshed, retrying GET request...");
-                    return httpClient.get(BASE_URL + api_path, "Authorization",
-                                          "Bearer " + getToken());
-                }
-            }
-            else
-            {
-                ESP_LOGE(TAG, "Error message: %s",
-                         ret["error"]["message"].get<std::string>().c_str());
-            }
+            ESP_LOGI(TAG, "Token refreshed, retrying GET request...");
+            return httpClient.get(BASE_URL + api_path, "Authorization", "Bearer " + getToken());
         }
+    }
+    else if (ret_ptr && !errorMessage(*ret_ptr).empty())
+    {
+        ESP_LOGE(TAG, "Error message: %s", errorMessage(*ret_ptr).c_str());
     }
     if (ret_ptr && !ret_ptr->is_discarded())
     {
@@ -304,29 +301,19 @@ std::unique_ptr<json> SpotifyClient::post(const std::string& api_path, std::stri
 
     auto ret_ptr = httpClient.post(BASE_URL + api_path, "Authorization", "Bearer " + getToken(),
                                    body, "", "", ignore_response);
-    if (ret_ptr && ret_ptr->contains("error"))
+    if (httpClient.lastStatusCode() == HttpStatus_Unauthorized)
     {
-        json& ret = *ret_ptr;
-        if (ret["error"].contains("message"))
+        ESP_LOGI(TAG, "Access token rejected, refreshing token...");
+        if (refreshToken())
         {
-            if (ret["error"]["message"] == "Invalid access token" ||
-                ret["error"]["message"] == "The access token expired" ||
-                ret["error"]["message"] == "Only valid bearer authentication supported")
-            {
-                ESP_LOGI(TAG, "Access token expired, refreshing token...");
-                if (refreshToken())
-                {
-                    ESP_LOGI(TAG, "Token refreshed, retrying POST request...");
-                    return httpClient.post(BASE_URL + api_path, "Authorization",
-                                           "Bearer " + getToken(), body);
-                }
-            }
-            else
-            {
-                ESP_LOGE(TAG, "Error message: %s",
-                         ret["error"]["message"].get<std::string>().c_str());
-            }
+            ESP_LOGI(TAG, "Token refreshed, retrying POST request...");
+            return httpClient.post(BASE_URL + api_path, "Authorization", "Bearer " + getToken(),
+                                   body, "", "", ignore_response);
         }
+    }
+    else if (ret_ptr && !errorMessage(*ret_ptr).empty())
+    {
+        ESP_LOGE(TAG, "Error message: %s", errorMessage(*ret_ptr).c_str());
     }
     if (ret_ptr && !ret_ptr->is_discarded())
     {
@@ -350,29 +337,19 @@ std::unique_ptr<json> SpotifyClient::put(const std::string& api_path, std::strin
 
     auto ret_ptr = httpClient.put(BASE_URL + api_path, "Authorization", "Bearer " + getToken(),
                                   body, ignore_response);
-    if (ret_ptr && ret_ptr->contains("error"))
+    if (httpClient.lastStatusCode() == HttpStatus_Unauthorized)
     {
-        json& ret = *ret_ptr;
-        if (ret["error"].contains("message"))
+        ESP_LOGI(TAG, "Access token rejected, refreshing token...");
+        if (refreshToken())
         {
-            if (ret["error"]["message"] == "Invalid access token" ||
-                ret["error"]["message"] == "The access token expired" ||
-                ret["error"]["message"] == "Only valid bearer authentication supported")
-            {
-                ESP_LOGI(TAG, "Access token expired, refreshing token...");
-                if (refreshToken())
-                {
-                    ESP_LOGI(TAG, "Token refreshed, retrying PUT request...");
-                    return httpClient.put(BASE_URL + api_path, "Authorization",
-                                          "Bearer " + getToken(), body);
-                }
-            }
-            else
-            {
-                ESP_LOGE(TAG, "Error message: %s",
-                         ret["error"]["message"].get<std::string>().c_str());
-            }
+            ESP_LOGI(TAG, "Token refreshed, retrying PUT request...");
+            return httpClient.put(BASE_URL + api_path, "Authorization", "Bearer " + getToken(),
+                                  body, ignore_response);
         }
+    }
+    else if (ret_ptr && !errorMessage(*ret_ptr).empty())
+    {
+        ESP_LOGE(TAG, "Error message: %s", errorMessage(*ret_ptr).c_str());
     }
     if (ret_ptr && !ret_ptr->is_discarded())
     {
