@@ -29,14 +29,19 @@ extern "C"
 
     typedef struct
     {
-        void (*open_playlist)(int row); ///< A playlist row was tapped; the song list is cleared
-        void (*play_song)(int row);     ///< A song row was tapped
-        void (*queue_song)(int row);    ///< The add-to-queue button of a song row was tapped
-        void (*load_more)(void);        ///< The song list was scrolled close to its last row
+        void (*playlists_shown)(void); ///< The Playlists screen was opened
+        /// A playlist row was tapped and the song list cleared. Returns whether loading started.
+        bool (*open_playlist)(int row);
+        void (*play_song)(int row);  ///< A song row was tapped
+        void (*queue_song)(int row); ///< The add-to-queue button of a song row was tapped
+        /// The song list was scrolled close to its last row, or its retry footer tapped. Returns
+        /// whether the next page was asked for.
+        bool (*load_more)(void);
         /// The song rows on screen, plus a margin, are now first to last (inclusive).
         void (*visible_songs)(int first, int last);
-        void (*play_playlist)(bool shuffle); ///< Play or Shuffle tapped; Now Playing is shown
-        void (*queue_playlist)(void);        ///< The add-to-queue button of the playlist tapped
+        /// Play or Shuffle tapped. Returns whether playback starts; then Now Playing is shown.
+        bool (*play_playlist)(bool shuffle);
+        void (*queue_playlist)(void); ///< The add-to-queue button of the playlist tapped
     } ui_playlists_callbacks_t;
 
     /** Restyle the generated screens and remove their sample rows. Call once, after ui_init(). */
@@ -60,7 +65,7 @@ extern "C"
     /** Add song rows while a page is still going in: no change to the end of the list. */
     void ui_songs_add_rows(const ui_song_row_t* rows, int count);
 
-    /** Show that the songs could not be loaded, and stop asking for more. */
+    /** Show that the songs could not be loaded; tapping the footer asks for them again. */
     void ui_songs_set_failed(void);
 
     /** Show that the list stops at shown songs although the playlist has more. */

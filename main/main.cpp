@@ -367,9 +367,14 @@ static void ui_link_stop_cb(void)
     sp.stopLinking();
 }
 
-static void ui_open_playlist_cb(int row)
+static void ui_playlists_shown_cb(void)
 {
-    sp.openPlaylist(row);
+    sp.playlistsShown();
+}
+
+static bool ui_open_playlist_cb(int row)
+{
+    return sp.openPlaylist(row);
 }
 
 static void ui_play_song_cb(int row)
@@ -382,9 +387,9 @@ static void ui_queue_song_cb(int row)
     sp.queueSong(row);
 }
 
-static void ui_load_more_songs_cb(void)
+static bool ui_load_more_songs_cb(void)
 {
-    sp.loadMoreSongs();
+    return sp.loadMoreSongs();
 }
 
 static void ui_visible_songs_cb(int first, int last)
@@ -392,9 +397,9 @@ static void ui_visible_songs_cb(int first, int last)
     sp.setVisibleSongs(first, last);
 }
 
-static void ui_play_playlist_cb(bool shuffle)
+static bool ui_play_playlist_cb(bool shuffle)
 {
-    sp.playOpenPlaylist(shuffle);
+    return sp.playOpenPlaylist(shuffle);
 }
 
 static void ui_queue_playlist_cb(void)
@@ -502,13 +507,14 @@ extern "C" void app_main(void)
 
     // fill the playlist and song lists of the generated screens
     static const ui_playlists_callbacks_t playlist_callbacks = {
-        .open_playlist  = ui_open_playlist_cb,
-        .play_song      = ui_play_song_cb,
-        .queue_song     = ui_queue_song_cb,
-        .load_more      = ui_load_more_songs_cb,
-        .visible_songs  = ui_visible_songs_cb,
-        .play_playlist  = ui_play_playlist_cb,
-        .queue_playlist = ui_queue_playlist_cb,
+        .playlists_shown = ui_playlists_shown_cb,
+        .open_playlist   = ui_open_playlist_cb,
+        .play_song       = ui_play_song_cb,
+        .queue_song      = ui_queue_song_cb,
+        .load_more       = ui_load_more_songs_cb,
+        .visible_songs   = ui_visible_songs_cb,
+        .play_playlist   = ui_play_playlist_cb,
+        .queue_playlist  = ui_queue_playlist_cb,
     };
     ui_playlists_init(&playlist_callbacks);
 

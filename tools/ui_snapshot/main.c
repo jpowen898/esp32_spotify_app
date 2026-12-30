@@ -130,9 +130,10 @@ static void add_songs(int count, bool more)
 static int s_load_more_calls;
 static int s_visible_last = -1;
 
-static void count_load_more(void)
+static bool count_load_more(void)
 {
     s_load_more_calls++;
+    return true;
 }
 
 static void note_visible_songs(int first, int last)

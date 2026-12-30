@@ -65,7 +65,11 @@ const size_t   ROWS_PER_LOCK            = 3;    ///< Song rows added per hold of
 const int      PLAY_LIST_MAX            = 50;   ///< Tracks sent when a list has no context
 const int      QUEUE_ALL_MAX            = 20;   ///< Songs the queue button adds
 const size_t   MAX_SONGS                = 1000; ///< Song rows an open playlist shows at most
-const int      RECENT_TRACKS            = 50;   ///< The most recently-played returns
+const int      PAGE_RETRIES             = 3;    ///< Retries of a failed playlist or song page
+const int64_t  RETRY_US                 = 5 * 1000 * 1000;  ///< First wait; it doubles each retry
+const int64_t  RATE_LIMITED_RETRY_US    = 30 * 1000 * 1000; ///< Wait after an HTTP 429
+const int64_t  PLAYLISTS_STALE_US       = 15 * 60 * 1000000LL; ///< Reload older lists on show
+const int      RECENT_TRACKS            = 50;                  ///< The most recently-played returns
 // Only the fields a song row needs: a page of 20 playlist items shrinks from ~70 KB to ~11 KB.
 const char* SONG_FIELDS =
     "next,items(item(name,uri,artists(name),album(images),show(name),images))";
@@ -339,6 +343,10 @@ void Spotify::task()
                             start = end + 1;
                         }
                         body = {{"uris", uris}};
+                    }
+                    else if (action->song_uri == "*")
+                    {
+                        body = {{"context_uri", action->context_uri}, {"position_ms", 0}};
                     }
                     else if (action->song_uri == "0")
                     {
@@ -684,7 +692,7 @@ void Spotify::task()
 
                 case SpotifyActionType::GetPlaylist:
                 {
-                    fetchSongsPage(action->str_param, action->int_param, action->int_param2);
+                    fetchSongsPage(action->int_param2);
                 }
                 break;
 
@@ -936,6 +944,9 @@ void Spotify::task()
         {
             // Closes an idle image connection, and resumes after a pause for a failed download.
             m_thumbnailsPending = m_thumbnails.service();
+            retryFailedPages();
+            if (m_playlistsDeferred)
+                showPlaylists();
             // update periodically if no other actions
             updateCurrentlyPlaying();
             updatePlaybackState();
@@ -1485,6 +1496,12 @@ bool Spotify::requestPlaylists()
     action->int_param     = 0;
     QUEUE_ACTION_AND_RET(action);
 }
+void Spotify::playlistsShown()
+{
+    if (!m_playlistsLoading &&
+        (!m_playlistsComplete || esp_timer_get_time() - m_playlistsLoadedUs > PLAYLISTS_STALE_US))
+        requestPlaylists();
+}
 bool Spotify::openPlaylist(int row)
 {
     if (row < 0 || row >= static_cast<int>(m_playlists.size()))
@@ -1494,18 +1511,22 @@ bool Spotify::openPlaylist(int row)
         requestUserInfo();
     }
 
+    // Reset here rather than in the Spotify task, so the playlist buttons never act on the songs
+    // of the playlist opened before.
     const PlaylistInfo& playlist = m_playlists[row];
     m_activePlaylistId           = playlist.uri;
-    SpotifyAction* action        = new SpotifyAction{SpotifyActionType::GetPlaylist, m_verbose};
-    action->str_param            = playlist.id;
-    action->int_param            = 0;
-    action->int_param2           = ++m_songsGeneration;
+    m_openPlaylistId             = playlist.id;
+    m_songs.clear();
+    m_thumbnails.clear();
+    m_songsNextOffset     = 0;
+    m_songsMore           = true;
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylist, m_verbose};
+    action->int_param2    = ++m_songsGeneration;
     QUEUE_ACTION_AND_RET(action);
 }
 bool Spotify::loadMoreSongs()
 {
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylist, m_verbose};
-    action->int_param     = -1; // the page after the last one loaded
     action->int_param2    = m_songsGeneration;
     QUEUE_ACTION_AND_RET(action);
 }
@@ -1530,17 +1551,18 @@ bool Spotify::playSongList(int row)
 }
 bool Spotify::playOpenPlaylist(bool shuffle)
 {
-    if (m_songs.empty())
-        return false;
+    if (m_activePlaylistId.empty() && m_songs.empty())
+        return false; // Recently Played has no context to play without its songs
     if (shuffle != m_playbackState.shuffle_state)
         toggleShuffle();
     if (m_activePlaylistId.empty())
         playSongList(0);
-    else if (shuffle)
+    else if (shuffle && !m_songs.empty())
         play(m_songs[esp_random() % m_songs.size()].uri, m_activePlaylistId);
     else
-        play("0", m_activePlaylistId);
-    return requestQueue();
+        play(shuffle ? "*" : "0", m_activePlaylistId);
+    requestQueue();
+    return true;
 }
 bool Spotify::queueOpenPlaylist()
 {
@@ -1596,12 +1618,44 @@ void Spotify::fetchRecentContexts()
     }
     m_recentContexts = std::move(recent);
 }
+bool Spotify::scheduleRetry(int& retries, int64_t& atUs)
+{
+    if (retries >= PAGE_RETRIES)
+        return false;
+    const int64_t wait =
+        m_spotifyClient.lastStatusCode() == 429 ? RATE_LIMITED_RETRY_US : RETRY_US << retries;
+    retries++;
+    atUs = esp_timer_get_time() + wait;
+    ESP_LOGW(TAG, "Retry %d of %d in %d s", retries, PAGE_RETRIES,
+             static_cast<int>(wait / 1000000));
+    return true;
+}
+void Spotify::retryFailedPages()
+{
+    const int64_t now = esp_timer_get_time();
+    if (m_playlistsRetryOffset >= 0 && now >= m_playlistsRetryAtUs)
+    {
+        const int offset       = m_playlistsRetryOffset;
+        m_playlistsRetryOffset = -1;
+        fetchPlaylistsPage(offset, m_playlistsGeneration, false);
+    }
+    if (m_songsRetryAtUs != 0 && now >= m_songsRetryAtUs)
+    {
+        m_songsRetryAtUs = 0;
+        fetchSongsPage(m_songsRetryGeneration);
+    }
+}
 void Spotify::fetchPlaylistsPage(int offset, uint32_t generation, bool verbose)
 {
-    if (offset == 0)
+    if (generation == 0)
     {
-        generation = ++m_playlistsGeneration;
-        m_libraryPlaylists.clear();
+        // A new reload. Its pages build a separate list, so a failed one leaves the rows as they
+        // were instead of dropping every playlist after it.
+        generation             = ++m_playlistsGeneration;
+        m_playlistsLoading     = true;
+        m_playlistsRetries     = 0;
+        m_playlistsRetryOffset = -1;
+        m_loadingPlaylists.clear();
         fetchRecentContexts();
     }
     else if (generation != m_playlistsGeneration)
@@ -1614,8 +1668,18 @@ void Spotify::fetchPlaylistsPage(int offset, uint32_t generation, bool verbose)
     if (!resp || !resp->is_object() || resp->contains("error"))
     {
         ESP_LOGW(TAG, "Failed to get playlists from offset %d", offset);
+        if (scheduleRetry(m_playlistsRetries, m_playlistsRetryAtUs))
+        {
+            m_playlistsRetryOffset = offset;
+        }
+        else
+        {
+            m_playlistsLoading  = false;
+            m_playlistsComplete = false; // reloaded the next time the Playlists screen opens
+        }
         return;
     }
+    m_playlistsRetries = 0;
 
     int  count = 0;
     auto items = resp->find("items");
@@ -1630,13 +1694,27 @@ void Spotify::fetchPlaylistsPage(int offset, uint32_t generation, bool verbose)
                 continue;
             ESP_LOGI(TAG, "Found playlist: %s (ID: %s)", playlist.name.c_str(),
                      playlist.id.c_str());
-            m_libraryPlaylists.push_back(std::move(playlist));
+            m_loadingPlaylists.push_back(std::move(playlist));
         }
     }
-    showPlaylists();
 
-    auto next = resp->find("next");
-    if (count > 0 && next != resp->end() && next->is_string())
+    auto       next = resp->find("next");
+    const bool more = count > 0 && next != resp->end() && next->is_string();
+    if (!more)
+    {
+        m_libraryPlaylists  = std::move(m_loadingPlaylists);
+        m_playlistsLoading  = false;
+        m_playlistsComplete = true;
+        m_playlistsLoadedUs = esp_timer_get_time();
+        showPlaylists();
+    }
+    else if (m_loadingPlaylists.size() >= m_libraryPlaylists.size())
+    {
+        m_libraryPlaylists = m_loadingPlaylists; // the first load shows each page as it arrives
+        showPlaylists();
+    }
+
+    if (more)
     {
         SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetPlaylists, verbose};
         action->int_param     = offset + count;
@@ -1663,6 +1741,17 @@ void Spotify::showPlaylists()
         rows.push_back(*playlist);
 
     ui_lvgl_lock(-1);
+    // Rows that move while the list is on screen would open another playlist than the one
+    // pressed, so changes wait for it to close, unless they only add rows at the end.
+    bool moves = rows.size() < m_playlists.size();
+    for (size_t i = 0; !moves && i < m_playlists.size(); i++)
+        moves = rows[i].id != m_playlists[i].id;
+    m_playlistsDeferred = moves && lv_scr_act() == ui_Playlists_Screen;
+    if (m_playlistsDeferred)
+    {
+        ui_lvgl_unlock();
+        return;
+    }
     m_playlists = std::move(rows);
     std::vector<const char*> names;
     for (const auto& playlist : m_playlists)
@@ -1681,50 +1770,46 @@ void Spotify::notePlaylistUsed(const std::string& context_uri)
     m_recentContexts.insert(m_recentContexts.begin(), context_uri);
     showPlaylists();
 }
-void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generation)
+void Spotify::fetchSongsPage(uint32_t generation)
 {
-    if (generation != m_songsGeneration)
-        return; // another playlist was opened since
-    if (offset == 0)
+    // openPlaylist() resets this state from the UI task, so read it under the lock.
+    ui_lvgl_lock(-1);
+    const bool        current = generation == m_songsGeneration && m_songsMore;
+    const std::string id      = m_openPlaylistId;
+    const int         offset  = m_songsNextOffset;
+    const size_t      loaded  = m_songs.size();
+    ui_lvgl_unlock();
+    if (!current)
+        return; // another playlist was opened since, or every page is in
+    if (m_songsRetryGeneration != generation)
     {
-        ui_lvgl_lock(-1);
-        m_openPlaylistId  = id;
-        m_songsNextOffset = 0;
-        m_songsMore       = true;
-        m_songs.clear();
-        m_thumbnails.clear();
-        ui_lvgl_unlock();
+        m_songsRetryGeneration = generation;
+        m_songsRetries         = 0;
+        m_songsRetryAtUs       = 0;
     }
-    else if (!m_songsMore)
-    {
-        return;
-    }
-    offset = m_songsNextOffset;
 
     const std::string page =
         "limit=" + std::to_string(SONGS_PAGE) + "&offset=" + std::to_string(offset);
     std::string path;
-    if (m_openPlaylistId == LIKED_SONGS_ID)
+    if (id == LIKED_SONGS_ID)
         path = "me/tracks?market=from_token&" + page; // a market drops available_markets
-    else if (m_openPlaylistId == RECENTLY_PLAYED_ID)
+    else if (id == RECENTLY_PLAYED_ID)
         path = "me/player/recently-played?limit=" + std::to_string(RECENT_TRACKS);
     else
-        path = "playlists/" + m_openPlaylistId + "/items?" + page + "&fields=" + SONG_FIELDS;
+        path = "playlists/" + id + "/items?" + page + "&fields=" + SONG_FIELDS;
 
     auto resp = m_spotifyClient.get(path);
     if (!resp || !resp->is_object() || resp->contains("error"))
     {
-        ESP_LOGW(TAG, "Failed to get the songs of %s from offset %d", m_openPlaylistId.c_str(),
-                 offset);
+        ESP_LOGW(TAG, "Failed to get the songs of %s from offset %d", id.c_str(), offset);
+        const bool retry = scheduleRetry(m_songsRetries, m_songsRetryAtUs);
         ui_lvgl_lock(-1);
-        if (generation == m_songsGeneration)
-        {
-            m_songsMore = false;
-            ui_songs_set_failed();
-        }
+        if (!retry && generation == m_songsGeneration)
+            ui_songs_set_failed(); // the list keeps "Loading..." while retries remain
         ui_lvgl_unlock();
         return;
     }
+    m_songsRetries = 0;
 
     std::vector<SongInfo>    songs;
     std::vector<std::string> thumbnails;
@@ -1755,11 +1840,11 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
     auto next = resp->find("next");
     bool more = m_openPlaylistId != RECENTLY_PLAYED_ID && count > 0 && next != resp->end() &&
                 next->is_string();
-    const bool limited = m_songs.size() + songs.size() >= MAX_SONGS &&
-                         (more || m_songs.size() + songs.size() > MAX_SONGS);
+    const bool limited =
+        loaded + songs.size() >= MAX_SONGS && (more || loaded + songs.size() > MAX_SONGS);
     if (limited)
     {
-        songs.resize(MAX_SONGS - std::min(MAX_SONGS, m_songs.size()));
+        songs.resize(MAX_SONGS - std::min(MAX_SONGS, loaded));
         thumbnails.resize(songs.size());
         more = false;
     }
@@ -1770,7 +1855,8 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
     {
         ui_lvgl_lock(-1);
         const int64_t start = esp_timer_get_time();
-        if (generation != m_songsGeneration)
+        // A second request for the same page, such as a retry racing a tap, adds nothing.
+        if (generation != m_songsGeneration || m_songsNextOffset != offset)
         {
             ui_lvgl_unlock();
             return;
@@ -2056,7 +2142,10 @@ void Spotify::loadAccount()
     // These delete their own widgets, taking the UI lock to do it.
     m_songQueue.clear();
     m_playlistsGeneration++;
+    m_playlistsRetryOffset = -1;
+    m_songsRetryAtUs       = 0;
     m_libraryPlaylists.clear();
+    m_loadingPlaylists.clear();
     m_recentContexts.clear();
     showPlaylists();
     ui_lvgl_lock(-1);
@@ -2064,6 +2153,8 @@ void Spotify::loadAccount()
     m_songs.clear();
     m_thumbnails.clear();
     m_activePlaylistId.clear();
+    m_openPlaylistId.clear();
+    m_songsMore = false;
     ui_songs_clear("");
     ui_lvgl_unlock();
 

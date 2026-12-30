@@ -33,6 +33,7 @@ static int                      s_song_count;
 static lv_obj_t*                s_songs_footer; // last child of the songs container
 static bool                     s_more;         // further song pages exist
 static bool                     s_more_asked;   // load_more was called for the current end
+static bool                     s_failed;       // the footer offers to load the songs again
 static int                      s_visible_first = -1;
 static int                      s_visible_last  = -1;
 
@@ -147,8 +148,8 @@ static void playlist_clicked(lv_event_t* e)
     const int row   = (int) (intptr_t) lv_event_get_user_data(e);
     lv_obj_t* label = lv_obj_get_child(lv_event_get_target(e), 0);
     ui_songs_clear(lv_label_get_text(label));
-    if (s_callbacks.open_playlist)
-        s_callbacks.open_playlist(row);
+    if (s_callbacks.open_playlist && !s_callbacks.open_playlist(row))
+        ui_songs_set_failed();
     ui_screen_show(ui_PlayList_Screen);
 }
 
@@ -160,9 +161,16 @@ static void song_clicked(lv_event_t* e)
 
 static void play_playlist_clicked(lv_event_t* e)
 {
-    if (s_callbacks.play_playlist)
-        s_callbacks.play_playlist(lv_event_get_target(e) == ui_Shuffle_Playlist_Btn);
-    ui_screen_show(ui_Now_Playing_Screen);
+    if (s_callbacks.play_playlist &&
+        s_callbacks.play_playlist(lv_event_get_target(e) == ui_Shuffle_Playlist_Btn))
+        ui_screen_show(ui_Now_Playing_Screen);
+}
+
+static void playlists_loaded(lv_event_t* e)
+{
+    (void) e;
+    if (s_callbacks.playlists_shown)
+        s_callbacks.playlists_shown();
 }
 
 static void queue_playlist_clicked(lv_event_t* e)
@@ -203,17 +211,26 @@ static void check_songs_window(bool ask_more)
     }
 
     if (ask_more && s_more && !s_more_asked && lv_obj_get_scroll_bottom(container) < LOAD_AHEAD_PX)
-    {
-        s_more_asked = true;
-        if (s_callbacks.load_more)
-            s_callbacks.load_more();
-    }
+        s_more_asked = s_callbacks.load_more && s_callbacks.load_more();
 }
 
 static void songs_scrolled(lv_event_t* e)
 {
     (void) e;
     check_songs_window(true);
+}
+
+static void set_footer(const char* text);
+
+static void footer_clicked(lv_event_t* e)
+{
+    (void) e;
+    if (!s_failed || !s_callbacks.load_more || !s_callbacks.load_more())
+        return;
+    s_failed     = false;
+    s_more_asked = true;
+    lv_obj_clear_flag(s_songs_footer, LV_OBJ_FLAG_CLICKABLE);
+    set_footer("Loading...");
 }
 
 static void set_footer(const char* text)
@@ -249,6 +266,7 @@ void ui_playlists_init(const ui_playlists_callbacks_t* callbacks)
     lv_obj_add_event_cb(ui_Play_Playlist_Btn, play_playlist_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_Shuffle_Playlist_Btn, play_playlist_clicked, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_Queue_Playlist_Btn, queue_playlist_clicked, LV_EVENT_CLICKED, NULL);
+    lv_obj_add_event_cb(ui_Playlists_Screen, playlists_loaded, LV_EVENT_SCREEN_LOADED, NULL);
 
     s_songs_footer = lv_label_create(ui_Songs_Container);
     lv_obj_set_width(s_songs_footer, PLAYLIST_LABEL_WIDTH);
@@ -259,6 +277,7 @@ void ui_playlists_init(const ui_playlists_callbacks_t* callbacks)
                                LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_text_color(s_songs_footer, lv_color_hex(UI_COLOR_MUTED),
                                 LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_add_event_cb(s_songs_footer, footer_clicked, LV_EVENT_CLICKED, NULL);
     set_footer(NULL);
 }
 
@@ -307,8 +326,10 @@ void ui_songs_clear(const char* title)
         s_song_count--;
         lv_obj_del(lv_obj_get_child(ui_Songs_Container, FIRST_SONG_CHILD + s_song_count));
     }
-    s_more          = true;
-    s_more_asked    = true; // the first page is requested by whoever opened the playlist
+    s_more       = true;
+    s_more_asked = true; // the first page is requested by whoever opened the playlist
+    s_failed     = false;
+    lv_obj_clear_flag(s_songs_footer, LV_OBJ_FLAG_CLICKABLE);
     s_visible_first = -1;
     s_visible_last  = -1;
     set_footer("Loading...");
@@ -357,6 +378,8 @@ void ui_songs_append(const ui_song_row_t* rows, int count, bool more)
 {
     s_more       = more;
     s_more_asked = false;
+    s_failed     = false;
+    lv_obj_clear_flag(s_songs_footer, LV_OBJ_FLAG_CLICKABLE);
     set_footer(more ? "Loading..." : (s_song_count + count == 0 ? "No songs" : NULL));
     ui_songs_add_rows(rows, count);
     check_songs_window(true);
@@ -364,8 +387,11 @@ void ui_songs_append(const ui_song_row_t* rows, int count, bool more)
 
 void ui_songs_set_failed(void)
 {
-    s_more = false;
-    set_footer(s_song_count == 0 ? "Could not load the songs" : "Could not load more songs");
+    s_more_asked = true; // scrolling does not retry; the footer does
+    s_failed     = true;
+    lv_obj_add_flag(s_songs_footer, LV_OBJ_FLAG_CLICKABLE);
+    set_footer(s_song_count == 0 ? "Could not load the songs\nTap to try again"
+                                 : "Could not load more songs\nTap to try again");
 }
 
 void ui_songs_set_limited(int shown)

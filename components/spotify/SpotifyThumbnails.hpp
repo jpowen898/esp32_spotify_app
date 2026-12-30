@@ -28,7 +28,7 @@ public:
     /** Note the song rows on screen. Safe from any task. Returns whether the window changed. */
     bool setWindow(int first, int last);
 
-    /** Forget every row. Call from the Spotify task with the UI lock held. */
+    /** Forget every row. Call with the UI lock held. */
     void clear();
 
     /** Add a row with this image URL (empty for none). Spotify task, UI lock held. */

@@ -118,14 +118,16 @@ bool SpotifyThumbnails::service()
     if (esp_timer_get_time() < m_pausedUntilUs)
         return false;
 
-    const int rowCount = static_cast<int>(m_rows.size());
-    int       first    = m_first;
-    int       last     = std::min<int>(m_last, rowCount - 1);
-    if (first < 0 || first > last || !allocate())
-        return false;
-
+    // The rows are cleared from the UI task when a playlist opens, so read them under the lock.
     std::string missing;
     ui_lvgl_lock(-1);
+    int first = m_first;
+    int last  = std::min<int>(m_last, static_cast<int>(m_rows.size()) - 1);
+    if (first < 0 || first > last || !allocate())
+    {
+        ui_lvgl_unlock();
+        return false;
+    }
     for (int i = first; i <= last; i++)
     {
         Row& row = m_rows[i];

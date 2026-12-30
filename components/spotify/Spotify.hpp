@@ -304,8 +304,14 @@ public:
     bool requestPlaylists();
 
     /**
-     * @brief Start loading the songs of a playlist row. Call with the UI lock held, after
-     * ui_songs_clear(), as the Playlists screen does when a row is tapped.
+     * @brief Reload the playlist list if the last load failed or is old. Call with the UI lock
+     * held, when the Playlists screen is shown.
+     */
+    void playlistsShown();
+
+    /**
+     * @brief Make playlist row the open playlist and start loading its songs. Call with the UI
+     * lock held, after ui_songs_clear(), as the Playlists screen does when a row is tapped.
      * @return true if the action was queued
      */
     bool openPlaylist(int row);
@@ -329,6 +335,7 @@ public:
     /**
      * @brief Play the open playlist from its first song, or shuffled from a random loaded one,
      * switching shuffle to match. Call with the UI lock held.
+     * @return false if there is nothing to play, as for an empty Recently Played list
      */
     bool playOpenPlaylist(bool shuffle);
 
@@ -553,21 +560,36 @@ private:
     ///< Playlist rows in screen order; written by the Spotify task under the UI lock
     std::vector<PlaylistInfo> m_playlists;
     std::vector<PlaylistInfo> m_libraryPlaylists; ///< The account's playlists in library order
+    std::vector<PlaylistInfo> m_loadingPlaylists; ///< Pages of a reload that has not finished
     std::vector<std::string>  m_recentContexts;   ///< Playlist URIs, most recently used first
     uint32_t                  m_playlistsGeneration = 0; ///< Drops pages of an older reload
-    std::string               m_openPlaylistId;          ///< ID of the playlist the songs belong to
-    std::vector<SongInfo>     m_songs; ///< Songs of the open playlist; written under the UI lock
-    int                       m_songsNextOffset = 0; ///< API offset of the next page
-    bool                      m_songsMore       = false;
-    std::atomic<uint32_t>     m_songsGeneration{0}; ///< Bumped each time a playlist is opened
-    SpotifyThumbnails         m_thumbnails;
-    std::atomic<bool>         m_thumbnailsWake{false}; ///< A ShowThumbnails action is queued
-    bool                      m_thumbnailsPending = false;
+    std::atomic<bool>         m_playlistsLoading{false};
+    std::atomic<bool>         m_playlistsComplete{false};     ///< The last reload got every page
+    std::atomic<int64_t>      m_playlistsLoadedUs{0};         ///< When the last reload finished
+    bool                      m_playlistsDeferred    = false; ///< Rows wait for the screen to close
+    int                       m_playlistsRetryOffset = -1;    ///< Page to fetch again, or -1
+    int                       m_playlistsRetries     = 0;
+    int64_t                   m_playlistsRetryAtUs   = 0;
+    ///< Open playlist state below is written under the UI lock: openPlaylist() resets it
+    std::string           m_openPlaylistId; ///< ID of the playlist the songs belong to
+    std::vector<SongInfo> m_songs;
+    int                   m_songsNextOffset = 0; ///< API offset of the next page
+    bool                  m_songsMore       = false;
+    std::atomic<uint32_t> m_songsGeneration{0};       ///< Bumped each time a playlist is opened
+    uint32_t              m_songsRetryGeneration = 0; ///< Playlist the retry state belongs to
+    int                   m_songsRetries         = 0;
+    int64_t               m_songsRetryAtUs       = 0; ///< When to fetch a failed page again, or 0
+    SpotifyThumbnails     m_thumbnails;
+    std::atomic<bool>     m_thumbnailsWake{false}; ///< A ShowThumbnails action is queued
+    bool                  m_thumbnailsPending = false;
 
     void fetchPlaylistsPage(int offset, uint32_t generation, bool verbose);
     void fetchRecentContexts();
     void showPlaylists();
-    void fetchSongsPage(const std::string& id, int offset, uint32_t generation);
+    void fetchSongsPage(uint32_t generation);
+    /// Set the time of the next retry after a failed request; false once retries are used up.
+    bool scheduleRetry(int& retries, int64_t& atUs);
+    void retryFailedPages();
     /// Play the loaded songs from row on as a plain track list, for a list with no context.
     bool playSongList(int row);
     void notePlaylistUsed(const std::string& context_uri);
