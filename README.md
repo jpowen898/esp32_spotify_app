@@ -84,6 +84,8 @@ user1_refresh = **************************************************
 - **Cast volume**: while the TV is the active device, or nothing is playing, turning the knob steps the volume of a Google Cast receiver (for
   example the soundbar the TV plays through) over a connection that stays open, so the volume follows the knob without lag. On any other device the
   knob changes the Spotify volume.
+- **Volume overlay**: changing the volume with the knob shows the level on the Now Playing screen for 5 seconds. While it shows, the arc around
+  the screen is a volume slider instead of the track position: drag it to set the volume, or tap the level to close the overlay early.
 
 These are set up with three params, followed by a `reboot`:
 

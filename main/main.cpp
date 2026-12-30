@@ -21,6 +21,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_devices.h"
+#include "ui_volume.h"
 #include "ui_wifi.h"
 #include "display_init.h"
 
@@ -47,7 +48,43 @@ std::string ms_to_min_sec(int ms)
 
 const size_t ARC_MAX_VAL       = 1000;
 static bool  arc_being_touched = false;
-static void  ui_update_task(void* arg)
+
+const int64_t               VOLUME_OVERLAY_MS = 5000; ///< How long it outlives a volume change
+static std::atomic<int64_t> volume_overlay_until_ms{0};
+static int volume_from_arc = -1; ///< Level dragged on the arc and not yet sent (LVGL lock)
+
+static int64_t now_ms()
+{
+    return esp_timer_get_time() / 1000;
+}
+
+/// Keep the volume overlay up after a volume change made on the knob or on the arc.
+static void extend_volume_overlay()
+{
+    volume_overlay_until_ms = now_ms() + VOLUME_OVERLAY_MS;
+}
+
+/// Show the volume overlay while a change is recent or a finger is on its arc, and pass on the
+/// level dragged there. Runs every pass of ui_update_task, which spaces those sends out.
+static void update_volume_overlay()
+{
+    int volume = sp.knobVolume();
+    if (volume >= 0 && volume_from_arc >= 0)
+    {
+        sp.setKnobVolume(volume_from_arc);
+        volume = volume_from_arc; // the level read back catches up within a pass
+    }
+    volume_from_arc = -1;
+
+    const bool wanted  = now_ms() < volume_overlay_until_ms || ui_volume_is_dragging();
+    const bool seeking = arc_being_touched && !ui_volume_is_shown();
+    if (volume < 0 || !wanted)
+        ui_volume_hide();
+    else if (!seeking)
+        ui_volume_show(volume);
+}
+
+static void ui_update_task(void* arg)
 {
     lv_arc_set_value(ui_Now_Playing_Arc, 0);
 
@@ -58,6 +95,7 @@ static void  ui_update_task(void* arg)
     while (1)
     {
         ui_lvgl_lock(-1);
+        update_volume_overlay();
         if (sp.isPlaying())
         {
             // set play button state to checked to display pause icon
@@ -69,7 +107,7 @@ static void  ui_update_task(void* arg)
                 int arc_value =
                     (int) (ARC_MAX_VAL * sp.getCurrentlyPlayingInfo().getProgress_percent());
                 int last_arc_value = lv_arc_get_value(ui_Now_Playing_Arc);
-                if (arc_value != last_arc_value)
+                if (arc_value != last_arc_value && !ui_volume_is_shown())
                 {
                     lv_arc_set_value(ui_Now_Playing_Arc, arc_value);
                     int diff = abs(arc_value - last_arc_value);
@@ -328,11 +366,30 @@ static void ui_link_stop_cb(void)
     sp.stopLinking();
 }
 
+static void ui_set_volume_cb(int percent)
+{
+    volume_from_arc = percent;
+    extend_volume_overlay();
+}
+
+static void ui_volume_dismissed_cb(void)
+{
+    volume_overlay_until_ms = 0;
+}
+
 static void ui_arc_cb(lv_event_t* e)
 {
-    lv_event_code_t code      = lv_event_get_code(e);
-    int             arc_value = lv_arc_get_value(ui_Now_Playing_Arc);
-    int             position_ms =
+    lv_event_code_t code = lv_event_get_code(e);
+
+    // A touch that lands while the arc shows the volume belongs to the overlay and never seeks.
+    static bool volume_touch = false;
+    if (code == LV_EVENT_PRESSED)
+        volume_touch = ui_volume_is_shown();
+    if (volume_touch)
+        return;
+
+    int arc_value = lv_arc_get_value(ui_Now_Playing_Arc);
+    int position_ms =
         (arc_value * sp.getCurrentlyPlayingInfo().currentTrack.duration_ms) / ARC_MAX_VAL;
     // update time label while dragging
     std::string track_progress = ms_to_min_sec(position_ms);
@@ -367,7 +424,8 @@ static void user_encoder_loop_task(void* arg)
             // change volume only on Now Playing screen
             if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
             {
-                sp.changeVolume(-2);
+                if (sp.changeVolume(-2))
+                    extend_volume_overlay();
             }
             else if (is_list_screen(act_scr))
             {
@@ -381,7 +439,8 @@ static void user_encoder_loop_task(void* arg)
             // change volume only on Now Playing screen
             if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
             {
-                sp.changeVolume(2);
+                if (sp.changeVolume(2))
+                    extend_volume_overlay();
             }
             else if (is_list_screen(act_scr))
             {
@@ -431,6 +490,13 @@ extern "C" void app_main(void)
         .link_stop  = ui_link_stop_cb,
     };
     ui_accounts_init(&account_callbacks);
+
+    // add the volume overlay to the Now Playing screen
+    static const ui_volume_callbacks_t volume_callbacks = {
+        .set_volume = ui_set_volume_cb,
+        .dismissed  = ui_volume_dismissed_cb,
+    };
+    ui_volume_init(&volume_callbacks);
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
 
     // adjust all scrollable containers to start at top

@@ -4,8 +4,9 @@
  *
  * CastVolume owns a worker task that keeps a Cast connection open to the device named by the
  * volume_ip param, so an encoder detent costs one small write instead of a new TLS handshake.
- * The encoder path calls step(); the Spotify class decides when the knob drives this device
- * instead of the Spotify volume. The `cast` console command exposes the same controls.
+ * The encoder path calls step() and a drag on the volume overlay calls setLevel(); the Spotify
+ * class decides when the knob drives this device instead of the Spotify volume. The `cast`
+ * console command exposes the same controls.
  */
 
 #ifndef __CASTVOLUME_HPP__
@@ -49,6 +50,17 @@ public:
     void step(int detents);
 
     /**
+     * @brief Set the receiver volume to a level from 0.0 to 1.0
+     */
+    void setLevel(float level);
+
+    /// Level the receiver reports, or the one it is being moved to while the volume is changing
+    float level() const
+    {
+        return m_level;
+    }
+
+    /**
      * @brief Retry the connection now instead of waiting out the reconnect backoff. Use it when
      * the receiver is likely powering up, e.g. as playback moves to the TV.
      */
@@ -63,10 +75,11 @@ private:
     params::Param<std::string> m_volumeIp = {"volume_ip", ""}; ///< Address of the receiver
     std::string                m_host; ///< Copy of volume_ip, fixed once start() has run
     TaskHandle_t               m_task = nullptr;
-    std::atomic<int>           m_pendingSteps{0}; ///< Detents not yet sent to the receiver
-    std::atomic<bool>          m_wake{false};     ///< Set by wake() until the worker sees it
+    std::atomic<int>           m_pendingSteps{0};     ///< Detents not yet sent to the receiver
+    std::atomic<float>         m_pendingLevel{-1.0f}; ///< Level not yet sent, negative when none
+    std::atomic<bool>          m_wake{false};         ///< Set by wake() until the worker sees it
     std::atomic<bool>          m_connected{false};
-    std::atomic<float>         m_level{0.0f}; ///< Last level reported by the receiver
+    std::atomic<float>         m_level{0.0f}; ///< Value of level()
     std::atomic<bool>          m_muted{false};
 };
 

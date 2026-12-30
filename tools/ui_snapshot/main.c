@@ -13,10 +13,12 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_devices.h"
+#include "ui_volume.h"
 #include "ui_wifi.h"
 
 #define RES 360
 #define OUTSIDE_PANEL_GRAY 70
+#define ART_SIZE 300 ///< Side of the album art the firmware downloads
 
 static lv_color_t  s_draw_buf[RES * RES];
 static uint8_t     s_frame[RES * RES * 3];
@@ -36,6 +38,29 @@ static void flush_cb(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* colo
         }
     }
     lv_disp_flush_ready(drv);
+}
+
+/// Put a bright stand-in for a decoded album cover behind the Now Playing screen.
+static void show_album_art(void)
+{
+    static lv_color_t   pixels[ART_SIZE * ART_SIZE];
+    static lv_img_dsc_t art;
+    for (int y = 0; y < ART_SIZE; y++)
+    {
+        for (int x = 0; x < ART_SIZE; x++)
+        {
+            const int stripe = ((x + y) / 30) % 2;
+            pixels[y * ART_SIZE + x] =
+                lv_color_make(255 - 100 * stripe, 255 * x / ART_SIZE, 255 * y / ART_SIZE);
+        }
+    }
+    art.header.cf = LV_IMG_CF_TRUE_COLOR;
+    art.header.w  = ART_SIZE;
+    art.header.h  = ART_SIZE;
+    art.data_size = sizeof(pixels);
+    art.data      = (const uint8_t*) pixels;
+    lv_img_set_src(ui_Album_Art_Image, &art);
+    lv_img_set_zoom(ui_Album_Art_Image, 256 * RES / ART_SIZE);
 }
 
 /// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
@@ -96,6 +121,8 @@ int main(int argc, char** argv)
     ui_wifi_init(&wifi_callbacks);
     const ui_accounts_callbacks_t account_callbacks = {0};
     ui_accounts_init(&account_callbacks);
+    const ui_volume_callbacks_t volume_callbacks = {0};
+    ui_volume_init(&volume_callbacks);
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
     lv_label_set_text(ui_Artist_Label, "M83");
@@ -106,6 +133,16 @@ int main(int argc, char** argv)
 
     ui_devices_set_chip_text("Living Room TV");
     snapshot(ui_Now_Playing_Screen, "now_playing");
+    ui_volume_show(42);
+    snapshot(ui_Now_Playing_Screen, "now_playing_volume");
+    show_album_art();
+    ui_volume_show(100);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_volume_max");
+    ui_volume_show(0);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_volume_off");
+    ui_volume_hide();
+    snapshot(ui_Now_Playing_Screen, "now_playing_art");
+    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
     ui_devices_set_chip_text("No active device");
     snapshot(ui_Now_Playing_Screen, "now_playing_idle");
     ui_devices_set_chip_text("Starting on Living Room TV...");

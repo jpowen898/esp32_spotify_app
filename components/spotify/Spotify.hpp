@@ -231,6 +231,20 @@ public:
     bool changeVolume(int volumeDiff);
 
     /**
+     * @brief Get the volume the knob controls: the Cast receiver's while the knob drives it,
+     * otherwise the Spotify volume.
+     * @return Volume in percent, or -1 while it is unknown or the device has no volume control
+     */
+    int knobVolume();
+
+    /**
+     * @brief Set the volume the knob controls to an absolute level
+     * @param percent Volume level (0-100)
+     * @return true if successful, false otherwise
+     */
+    bool setKnobVolume(int percent);
+
+    /**
      * @brief Set the playback volume
      * @param volume Volume level (0-100)
      * @return true if successful, false otherwise

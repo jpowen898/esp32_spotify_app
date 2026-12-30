@@ -7,6 +7,7 @@
 #include <display_init.h>
 #include <CastTlsTransport.hpp>
 #include <CastVolume.hpp>
+#include <cmath>
 #include <strings.h>
 #include "esp_netif.h"
 #include "esp_random.h"
@@ -1386,6 +1387,25 @@ bool Spotify::changeVolume(int volumeDiff)
             return true;
     }
     return setVolume(m_desiredVolume + volumeDiff);
+}
+int Spotify::knobVolume()
+{
+    CastVolume& cast = CastVolume::getInstance();
+    if (m_knobDrivesCast && cast.isReady())
+    {
+        return static_cast<int>(std::lround(cast.level() * 100.0f));
+    }
+    return m_playbackState.supports_volume ? m_desiredVolume.load() : -1;
+}
+bool Spotify::setKnobVolume(int percent)
+{
+    CastVolume& cast = CastVolume::getInstance();
+    if (m_knobDrivesCast && cast.isReady())
+    {
+        cast.setLevel(percent / 100.0f);
+        return true;
+    }
+    return setVolume(percent);
 }
 bool Spotify::setVolume(int volume)
 {

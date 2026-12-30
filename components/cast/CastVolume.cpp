@@ -26,6 +26,7 @@ const int   MIN_BACKOFF_MS     = 2000;
 const int   MAX_BACKOFF_MS     = 60000;
 const float MIN_STEP           = 0.02f; ///< Smallest level change per detent
 const int   MAX_STEPS_PER_SEND = 5;     ///< Caps one jump if detents pile up
+const float NO_LEVEL           = -1.0f; ///< m_pendingLevel when no level is waiting
 
 int64_t nowMs()
 {
@@ -62,6 +63,14 @@ void CastVolume::step(int detents)
     xTaskNotifyGive(m_task);
 }
 
+void CastVolume::setLevel(float level)
+{
+    if (m_task == nullptr)
+        return;
+    m_pendingLevel = std::clamp(level, 0.0f, 1.0f);
+    xTaskNotifyGive(m_task);
+}
+
 void CastVolume::wake()
 {
     if (m_task == nullptr)
@@ -91,10 +100,11 @@ void CastVolume::task()
         if (!cast.isConnected())
         {
             m_connected = false;
-            // Detents made while the link is down are dropped rather than replayed as one jump,
+            // Changes made while the link is down are dropped rather than replayed as one jump,
             // but they (and wake()) do bring the next connection attempt forward.
-            const bool turned = m_pendingSteps.exchange(0) != 0;
-            if (m_wake.exchange(false) || turned)
+            const bool stepped = m_pendingSteps.exchange(0) != 0;
+            const bool leveled = m_pendingLevel.exchange(NO_LEVEL) >= 0.0f;
+            if (m_wake.exchange(false) || stepped || leveled)
             {
                 backoffMs     = 0;
                 nextConnectMs = std::min(nextConnectMs, lastAttemptMs + MIN_BACKOFF_MS);
@@ -116,6 +126,7 @@ void CastVolume::task()
             nextConnectMs  = 0;
             turning        = false;
             m_pendingSteps = 0;
+            m_pendingLevel = NO_LEVEL;
             m_connected    = true;
         }
 
@@ -126,15 +137,23 @@ void CastVolume::task()
             continue;
         }
         const CastClient::ReceiverStatus& status = cast.status();
-        m_level                                  = status.level;
         m_muted                                  = status.muted;
 
         const int64_t now = nowMs();
         if (turning && now - lastStepMs > TURN_IDLE_MS)
             turning = false;
 
-        int steps = m_pendingSteps.exchange(0);
-        if (steps != 0)
+        int         steps = m_pendingSteps.exchange(0);
+        const float level = m_pendingLevel.exchange(NO_LEVEL);
+        if (level >= 0.0f)
+        {
+            // A level set outright replaces any detents that came in with it.
+            target     = level;
+            turning    = true;
+            lastStepMs = now;
+            cast.sendVolume(target);
+        }
+        else if (steps != 0)
         {
             // Replies to earlier steps lag behind a turn in progress, so the target is tracked
             // here and only re-read from the receiver once the knob has rested.
@@ -152,6 +171,9 @@ void CastVolume::task()
             lastRefreshMs = now;
             cast.sendStatusRequest();
         }
+
+        // Replies lag behind a change in progress, so level() gives the level being moved to.
+        m_level = turning ? target : status.level;
     }
 }
 

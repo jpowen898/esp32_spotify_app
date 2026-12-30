@@ -19,6 +19,7 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
   receiver named by the `volume_ip` param.
 - `components/ui`: display and LVGL bring-up, SquareLine-generated screens in `generated/`, and
   hand-written screens: `ui_devices.c`, `ui_wifi.c` and `ui_accounts.c`, built on `ui_list.c`.
+  `ui_volume.c` turns the Now Playing arc into a volume slider while the volume overlay is shown.
 - `components/param`: NVS-backed `params::Param<T>` settings.
 - `components/console_commands`, `components/wifi`: serial console commands, and the Wi-Fi
   station with the scan and connect calls behind the Wi-Fi settings screen.
