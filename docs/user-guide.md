@@ -106,7 +106,8 @@ The queue button on the Now Playing screen lists the songs that play next. Tap o
 <img src="images/devices.png" width="240" alt="Devices screen">
 
 - **Devices**: tap the device name on the Now Playing screen to list your Spotify Connect devices.
-  The one that is playing is marked. Tap another to move the music there.
+  The one that is playing is marked. Tap another to move the music there. Picking the TV wakes it
+  the same way Play on TV does.
 - **Play on TV**: in the main menu. It starts the music on your TV. If the TV is off or its Spotify
   app is closed, the knob opens Spotify on it through Google Cast, which also wakes most TVs. The
   device chip shows the progress.

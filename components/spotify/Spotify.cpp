@@ -57,6 +57,8 @@ const int64_t  SHUFFLE_HOLD_US          = 3000000; ///< How long a shuffle chang
 const int      TV_CONNECT_TIMEOUT_MS    = 4000;
 const int      TV_DISCOVERY_ATTEMPTS    = 10; ///< Device list polls after waking the TV
 const int      TV_DISCOVERY_PERIOD_MS   = 1500;
+const int      TV_WAKE_CHECKS           = 8; ///< Cast status polls while the TV leaves standby
+const int      TV_WAKE_CHECK_PERIOD_MS  = 1000;
 const int      TRANSFER_CHECKS          = 4; ///< Playback state polls after a transfer
 const int      TRANSFER_CHECK_PERIOD_MS = 1000;
 const uint32_t STATUS_HOLD_MS           = 6000; ///< How long a failure stays on the device chip
@@ -1257,6 +1259,13 @@ void Spotify::transferTo(const std::string& device)
         setStatus(name + " not found", STATUS_HOLD_MS);
         return;
     }
+    const bool tv =
+        std::any_of(m_devices.begin(), m_devices.end(), [&](const auto& candidate)
+                    { return candidate.id == id && isTv(candidate.name, candidate.type); });
+    if (tv && !m_tvIp.empty() && wakeTv(true) && fetchDevices())
+    {
+        findDevice(device, id, name);
+    }
 
     setStatus("Moving to " + name + "...");
     if (startPlaybackOn(id))
@@ -1279,12 +1288,17 @@ void Spotify::startOnTv()
     CastVolume::getInstance().wake(); // the speaker behind the TV is about to be needed
     std::string id = fetchDevices() ? findTvId() : "";
 
-    if (id.empty() && !m_tvIp.empty())
+    if (!m_tvIp.empty())
     {
-        // The TV only shows up in Spotify once its app is running, so start it over Cast.
+        // The TV only shows up in Spotify once its app is running, and a TV in standby stays
+        // listed but ignores a transfer, so Spotify is opened on it over Cast in both cases.
         // A TV that cannot be reached gets a short grace period in case it was just turned on.
-        setStatus("Waking " + tv + "...");
-        const int attempts = launchSpotifyOnTv() ? TV_DISCOVERY_ATTEMPTS : 2;
+        int attempts = id.empty() ? 2 : 0;
+        if (wakeTv(!id.empty()))
+        {
+            id.clear();
+            attempts = TV_DISCOVERY_ATTEMPTS;
+        }
         for (int attempt = 0; attempt < attempts && id.empty(); attempt++)
         {
             vTaskDelay(pdMS_TO_TICKS(TV_DISCOVERY_PERIOD_MS));
@@ -1309,7 +1323,7 @@ void Spotify::startOnTv()
     }
     updateCurrentlyPlaying();
 }
-bool Spotify::launchSpotifyOnTv()
+bool Spotify::wakeTv(bool listed)
 {
     CastTlsTransport           transport;
     CastClient                 cast(transport);
@@ -1319,8 +1333,23 @@ bool Spotify::launchSpotifyOnTv()
         ESP_LOGW(TAG, "TV is not reachable at %s", m_tvIp.c_str());
         return false;
     }
+    if (listed && !(cast.getStatus(status) && status.standby))
+    {
+        cast.disconnect();
+        return false;
+    }
+
+    setStatus("Waking " + tvLabel() + "...");
     const bool confirmed = cast.launch(SPOTIFY_CAST_APP_ID, status);
     ESP_LOGI(TAG, "Spotify launch on the TV %s", confirmed ? "confirmed" : "not confirmed");
+    // The launch is confirmed before the TV is awake enough to take over playback.
+    for (int check = 0; confirmed && status.standby && check < TV_WAKE_CHECKS; check++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(TV_WAKE_CHECK_PERIOD_MS));
+        if (!cast.getStatus(status))
+            break;
+    }
+    ESP_LOGI(TAG, "TV is %s", status.standby ? "still in standby" : "awake");
     cast.disconnect();
     return true;
 }
