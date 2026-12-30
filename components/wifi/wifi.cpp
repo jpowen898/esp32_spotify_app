@@ -80,7 +80,7 @@ static std::atomic<int>      s_rssi{0}; ///< Signal last reported in the status
 static std::atomic<uint32_t> s_signal_change_count{0};
 static int64_t               s_rssi_sampled_ms = 0;
 static bool s_new_credentials = false; ///< Typed on the screen and not yet seen to work
-static bool s_ignore_leave    = false; ///< The next leave is start_connection() dropping a link
+static bool s_ignore_leave    = false; ///< start_connection() dropped a link or an attempt
 static esp_timer_handle_t s_retry_timer;
 static char               s_target_ssid[ESPWIFI_SSID_LEN];
 static espwifi_network_t  s_networks[ESPWIFI_MAX_NETWORKS];
@@ -156,10 +156,14 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
     const int max_tries = s_new_credentials && is_password_failure(event->reason)
                               ? NEW_PASSWORD_TRIES
                               : MAX_RECONNECT_TIMES;
-    if (s_ignore_leave && event->reason == WIFI_REASON_ASSOC_LEAVE)
+    // Events come in order, so the leave of the dropped link, if the driver sends one, is the first
+    // disconnect after start_connection(); any other reason already belongs to the new attempt.
+    const bool own_leave = s_ignore_leave && (event->reason == WIFI_REASON_ASSOC_LEAVE ||
+                                              event->reason == WIFI_REASON_STA_LEAVING);
+    s_ignore_leave       = false;
+    if (own_leave)
     {
-        // start_connection() dropped the old link and is already joining the new network.
-        s_ignore_leave = false;
+        // start_connection() dropped the old link or attempt and is already joining the network.
     }
     else if (roam_on_disconnected(event->reason))
     {
@@ -251,6 +255,7 @@ static void wifi_event_connected_handler(void* arg, esp_event_base_t event_base,
 {
     ESP_LOGI(TAG, "WIFI_EVENT_STA_CONNECTED");
     s_reconnect_times = 0;
+    s_ignore_leave    = false;
 }
 
 static void ip_event_got_ip_handler(void* arg, esp_event_base_t event_base, int32_t event_id,
@@ -648,6 +653,7 @@ static void start_scan()
         s_resume_wanted   = s_resume_wanted || s_state == ESPWIFI_CONNECTING;
         s_reconnect_times = MAX_RECONNECT_TIMES;
         s_state           = ESPWIFI_IDLE;
+        s_ignore_leave    = false; // The leave of this disconnect starts the scan
         esp_wifi_disconnect();
     }
     try_start_scan();
