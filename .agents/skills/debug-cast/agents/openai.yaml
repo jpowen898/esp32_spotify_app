@@ -1,0 +1,4 @@
+interface:
+  display_name: "Debug Cast"
+  short_description: "Probe Cast receivers and the knob's Cast links"
+  default_prompt: "Use $debug-cast to check the Cast receiver and the knob's volume link."

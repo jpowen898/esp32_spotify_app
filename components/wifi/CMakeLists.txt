@@ -1,8 +1,9 @@
 idf_component_register(
-  SRCS "wifi.cpp"
+  SRCS "wifi.cpp" "roam.cpp"
 
   PRIV_REQUIRES
     "esp_event"
+    "esp_timer"
     "nvs_flash"
 
   REQUIRES

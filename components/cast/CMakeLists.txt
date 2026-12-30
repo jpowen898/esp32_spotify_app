@@ -1,0 +1,15 @@
+idf_component_register(
+    SRCS
+        "CastClient.cpp"
+        "CastTlsTransport.cpp"
+        "CastVolume.cpp"
+    INCLUDE_DIRS
+        "."
+    REQUIRES
+        esp-tls
+        nlohmann-json
+        param
+        wifi
+        console
+        esp_timer
+)

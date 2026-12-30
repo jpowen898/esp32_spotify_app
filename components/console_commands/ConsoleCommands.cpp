@@ -9,6 +9,7 @@
 #include "ConsoleCommands.h"
 #include "esp_heap_caps.h"
 #include "esp_heap_trace.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -17,6 +18,33 @@
 #include "string.h"
 #include <vector>
 #include <algorithm>
+
+#ifdef CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#include <fcntl.h>
+#include <unistd.h>
+#include "driver/usb_serial_jtag.h"
+#include "linenoise/linenoise.h"
+
+/// Reads console input, sleeping when no USB host is attached. Without a host the read fails at
+/// once, and the console task would otherwise spin and starve the tasks below it.
+static ssize_t consoleRead(int fd, void* buf, size_t size)
+{
+    const ssize_t count = read(fd, buf, size);
+    if (count < 0 && !usb_serial_jtag_is_connected())
+    {
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    return count;
+}
+
+/// Replaces linenoise's weak default so that the console reads through consoleRead().
+extern "C" void linenoiseSetReadCharacteristics(void)
+{
+    const int fd = fileno(stdin);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+    linenoiseSetReadFunction(consoleRead);
+}
+#endif // CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
 
 #ifdef CONFIG_CONSOLE_COMMANDS_REBOOT
 ////////////////////////////////////////////////////////////////////////////////////////////////////
@@ -57,11 +85,33 @@ int           heapCmd(int argc, char** argv)
         "block: %u bytes, \n",
         (unsigned int) free_heap, (unsigned int) initial_heap, heap_utilization, min_free_heap,
         (unsigned int) largest_free_block);
+    // Task stacks and DMA buffers need internal RAM, which runs out long before the PSRAM-backed
+    // total
+    multi_heap_info_t internal = {};
+    heap_caps_get_info(&internal, MALLOC_CAP_INTERNAL);
+    printf("Internal heap: Free: %u bytes, Minimum free since boot: %u bytes, Largest free block: "
+           "%u bytes, Allocated: %u bytes in %u blocks\n",
+           (unsigned int) internal.total_free_bytes, (unsigned int) internal.minimum_free_bytes,
+           (unsigned int) internal.largest_free_block,
+           (unsigned int) internal.total_allocated_bytes, (unsigned int) internal.allocated_blocks);
+    if (argc > 1 && strcmp(argv[1], "regions") == 0)
+    {
+        // The region as large as CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL is the pool kept for
+        // allocations that cannot use PSRAM. Small allocations fill the other regions by design.
+        heap_caps_print_heap_info(MALLOC_CAP_INTERNAL);
+    }
     return 0;
+}
+
+/// Reports an allocation that no heap could serve. The ROM printf needs neither heap nor locks.
+static void logFailedAllocation(size_t size, uint32_t caps, const char* function_name)
+{
+    esp_rom_printf("Allocation failed: %u bytes, caps 0x%x, in %s, task %s\n", (unsigned) size,
+                   (unsigned) caps, function_name, pcTaskGetName(NULL));
 }
 esp_console_cmd_t heap_cmd = {
     .command        = "heap",
-    .help           = "Show heap information",
+    .help           = "Show heap information; 'heap regions' adds each internal region",
     .hint           = NULL,
     .func           = heapCmd,
     .argtable       = NULL,
@@ -225,6 +275,7 @@ void ConsoleCommandsInit()
 {
 #ifdef CONFIG_CONSOLE_COMMANDS_HEAP
     initial_heap = esp_get_free_heap_size();
+    heap_caps_register_failed_alloc_callback(logFailedAllocation);
 #endif // CONFIG_CONSOLE_COMMANDS_HEAP
 
     // init console

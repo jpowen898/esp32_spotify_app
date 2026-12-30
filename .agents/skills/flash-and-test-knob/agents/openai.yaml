@@ -1,0 +1,4 @@
+interface:
+  display_name: "Flash and Test Knob"
+  short_description: "Build, flash and drive the knob's console"
+  default_prompt: "Use $flash-and-test-knob to build the firmware and check it on the attached knob."
