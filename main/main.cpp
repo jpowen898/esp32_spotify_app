@@ -206,6 +206,16 @@ static void apply_encoder_scroll()
         lv_obj_scroll_by_bounded(ui_Accounts_Container, 0, scroll_amount, LV_ANIM_ON);
 }
 
+/// Describe the signal of the access point in use, such as "Signal good (-64 dBm)".
+static std::string wifi_signal_text(int rssi)
+{
+    const char* quality = rssi > -60   ? "strong"
+                          : rssi > -70 ? "good"
+                          : rssi > -80 ? "weak"
+                                       : "poor";
+    return std::string("Signal ") + quality + " (" + std::to_string(rssi) + " dBm)";
+}
+
 /// Put the Wi-Fi state and the scan results on the Wi-Fi settings screen.
 static void show_wifi_state()
 {
@@ -218,7 +228,7 @@ static void show_wifi_state()
     if (status.state == ESPWIFI_CONNECTED)
     {
         summary = ssid;
-        detail  = "Connected to " + ssid;
+        detail  = "Connected to " + ssid + "\n" + wifi_signal_text(status.rssi);
     }
     else if (status.state == ESPWIFI_CONNECTING)
     {
