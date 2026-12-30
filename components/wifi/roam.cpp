@@ -89,8 +89,14 @@ bool                 s_scan_forced  = false;
 Node                 s_target;
 int                  s_attempts;
 int64_t              s_move_started_ms;
-uint8_t              s_failed_bssid[6]; ///< Refused a move; skipped until ROAM_FAILED_SKIP_MS
-int64_t              s_failed_ms = 0;   ///< 0 when no access point failed
+
+/// An access point that refused a move, skipped until ROAM_FAILED_SKIP_MS after it did.
+struct Failure
+{
+    uint8_t bssid[6];
+    int64_t ms; ///< 0 for an unused entry
+};
+Failure s_failures[ROAM_MAX_NODES];
 
 // Kept off the stack of the event loop task, which is small. Only the event loop uses them.
 wifi_config_t    s_config;
@@ -155,16 +161,41 @@ bool scan_running()
     return s_scan_running && now_ms() - s_scan_started_ms < ROAM_SCAN_TIMEOUT_MS;
 }
 
-void forget_failure(const uint8_t* bssid)
+/// Remember that an access point refused a move, in its own entry or the oldest one.
+void note_failure(const uint8_t* bssid)
 {
-    memcpy(s_failed_bssid, bssid, sizeof(s_failed_bssid));
-    s_failed_ms = now_ms();
+    Failure* slot = &s_failures[0];
+    for (Failure& failure : s_failures)
+    {
+        if (memcmp(failure.bssid, bssid, sizeof(failure.bssid)) == 0)
+        {
+            slot = &failure;
+            break;
+        }
+        if (failure.ms < slot->ms)
+            slot = &failure;
+    }
+    memcpy(slot->bssid, bssid, sizeof(slot->bssid));
+    slot->ms = now_ms();
 }
 
 bool recently_failed(const uint8_t* bssid)
 {
-    return s_failed_ms != 0 && now_ms() - s_failed_ms < ROAM_FAILED_SKIP_MS &&
-           memcmp(s_failed_bssid, bssid, sizeof(s_failed_bssid)) == 0;
+    for (const Failure& failure : s_failures)
+    {
+        if (failure.ms != 0 && memcmp(failure.bssid, bssid, sizeof(failure.bssid)) == 0)
+            return now_ms() - failure.ms < ROAM_FAILED_SKIP_MS;
+    }
+    return false;
+}
+
+/// End a move that went wrong and join the network again from scratch.
+void abandon_move()
+{
+    s_move       = Move::NONE;
+    s_just_moved = true;
+    cancel_check();
+    espwifi_reconnect();
 }
 
 /// Give up on a move that joined but got no address: the disconnect lets the normal reconnect run.
@@ -178,10 +209,8 @@ void check_move_timeout()
     }
     ESP_LOGW(TAG, "roam: move to " MACSTR " timed out, join the strongest access point",
              MAC2STR(s_target.bssid));
-    forget_failure(s_target.bssid);
-    s_move       = Move::NONE;
-    s_just_moved = true;
-    esp_wifi_disconnect();
+    note_failure(s_target.bssid);
+    abandon_move();
 }
 
 /// Look at the signal and scan for the other access points when it is poor or the check is forced.
@@ -212,7 +241,9 @@ void check(bool forced)
         }
         if (s_ap.rssi > s_rssi_poor)
         {
-            // Close to the threshold: look again later rather than scan or re-arm the event.
+            // Close to the threshold: look again later without scanning, and hear about a drop
+            // below it straight away.
+            esp_wifi_set_rssi_threshold(s_rssi_poor);
             schedule_backoff();
             return;
         }
@@ -322,7 +353,8 @@ void event_handler(void*, esp_event_base_t base, int32_t id, void* data)
     {
         const auto* event = (const wifi_event_bss_rssi_low_t*) data;
         ESP_LOGI(TAG, "roam: signal dropped to %d dBm", (int) event->rssi);
-        if (s_next_check_ms == 0 && !scan_running() && s_move == Move::NONE)
+        // Even with a back-off check pending; the gap between scans keeps this from scanning often.
+        if (!scan_running() && s_move == Move::NONE)
             check(false);
     }
 }
@@ -491,7 +523,6 @@ void roam_reset(void)
     s_just_moved   = false;
     s_backoff_ms   = ROAM_BACKOFF_MIN_MS;
     s_last_scan_ms = 0;
-    s_failed_ms    = 0;
     cancel_check();
     std::lock_guard<std::mutex> lock(s_nodes_mutex);
     s_node_count = 0;
@@ -529,6 +560,7 @@ void roam_on_connected(void)
 bool roam_on_disconnected(uint8_t reason)
 {
     const Move move = s_move;
+    s_scan_running  = false; // The reconnect cancels a roam scan
     if (move == Move::NONE)
     {
         cancel_check();
@@ -556,13 +588,18 @@ bool roam_on_disconnected(uint8_t reason)
     {
         ESP_LOGW(TAG, "roam: give up on " MACSTR ", join the strongest access point",
                  MAC2STR(s_target.bssid));
-        forget_failure(s_target.bssid);
+        note_failure(s_target.bssid);
         s_move       = Move::NONE;
         s_just_moved = true;
         cancel_check();
         lock_bssid(nullptr);
     }
-    esp_wifi_connect();
+    if (esp_wifi_connect() != ESP_OK)
+    {
+        // No event follows a connect that did not start.
+        ESP_LOGW(TAG, "roam: could not start joining, join the network again");
+        abandon_move();
+    }
     return true;
 }
 
