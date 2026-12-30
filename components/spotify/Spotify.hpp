@@ -758,10 +758,12 @@ private:
     void startOnTv();
 
     /**
-     * @brief Ask the TV's Cast receiver to open Spotify, which also wakes the TV
-     * @return true if the TV was reachable
+     * @brief Open Spotify on the TV over Cast, which also wakes it, when the TV is in standby or
+     * is not listed by Spotify
+     * @param listed Whether Spotify lists the TV; a listed TV that is awake is left alone
+     * @return true if Spotify was opened on the TV, so its entry in the device list may be new
      */
-    bool launchSpotifyOnTv();
+    bool wakeTv(bool listed);
 
     bool        findDevice(const std::string& device, std::string& id, std::string& name);
     std::string findTvId();
