@@ -7,7 +7,7 @@
  */
 #ifndef __SONGLIST_HPP__
 #define __SONGLIST_HPP__
-#include <PsramAllocator.hpp>
+#include <PsramChunks.hpp>
 
 class SongList
 {
@@ -21,10 +21,18 @@ public:
         int         position; ///< Index in a playlist, counting removed tracks; -1 elsewhere
     };
 
-    void add(const std::string& name, const std::string& artist, const std::string& uri,
+    /** Add a song. Returns false, adding nothing, when PSRAM is full. */
+    bool add(const std::string& name, const std::string& artist, const std::string& uri,
              int position)
     {
-        m_refs.push_back({m_text.add(name), m_text.add(artist), m_text.add(uri), position});
+        Ref ref{0, 0, 0, position};
+        return m_text.add(name, &ref.name) && m_text.add(artist, &ref.artist) &&
+               m_text.add(uri, &ref.uri) && m_refs.push_back(ref);
+    }
+    /** Drop the last song; its text stays until clear(). */
+    void removeLast()
+    {
+        m_refs.pop_back();
     }
     Song operator[](size_t index) const
     {
@@ -42,13 +50,13 @@ public:
     /** Forget every song and give the memory back. */
     void clear()
     {
-        std::vector<Ref, PsramAllocator<Ref>>().swap(m_refs);
+        m_refs.clear();
         m_text.clear();
     }
-    /** PSRAM held, counting room reserved for songs not yet added. */
+    /** PSRAM held, counting the unused end of the last chunks. */
     size_t bytes() const
     {
-        return m_refs.capacity() * sizeof(Ref) + m_text.capacity();
+        return m_refs.bytes() + m_text.bytes();
     }
 
 private:
@@ -59,7 +67,7 @@ private:
         uint32_t uri;
         int32_t  position;
     };
-    std::vector<Ref, PsramAllocator<Ref>> m_refs;
-    PsramStrings                          m_text;
+    ChunkedArray<Ref, 512> m_refs; ///< 8 KB chunks
+    PsramStrings           m_text;
 };
 #endif // __SONGLIST_HPP__

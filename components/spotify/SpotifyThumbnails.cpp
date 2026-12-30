@@ -32,15 +32,16 @@ bool SpotifyThumbnails::setWindow(int first, int last)
 
 void SpotifyThumbnails::clear()
 {
-    std::vector<Row, PsramAllocator<Row>>().swap(m_rows);
+    m_rows.clear();
     m_urls.clear();
     m_first = -1;
     m_last  = -1;
 }
 
-void SpotifyThumbnails::addRow(const std::string& url)
+bool SpotifyThumbnails::addRow(const std::string& url)
 {
-    m_rows.push_back(Row{m_urls.add(url)});
+    Row row;
+    return m_urls.add(url, &row.url) && m_rows.push_back(row);
 }
 
 const lv_img_dsc_t* SpotifyThumbnails::thumbnail(int row) const
@@ -167,8 +168,8 @@ bool SpotifyThumbnails::service()
     if (!ok)
     {
         // The server answered, so asking again would get the same image or error.
-        for (Row& row : m_rows)
-            row.failed = row.failed || missing == m_urls.get(row.url);
+        for (size_t i = 0; i < m_rows.size(); i++)
+            m_rows[i].failed = m_rows[i].failed || missing == m_urls.get(m_rows[i].url);
     }
     else if (first >= 0 && first <= last)
     {
@@ -305,8 +306,8 @@ void SpotifyThumbnails::printStats() const
     for (const Slot& slot : m_slots)
         cached += slot.url.empty() ? 0 : 1;
     int shown = 0;
-    for (const Row& row : m_rows)
-        shown += row.slot >= 0 ? 1 : 0;
+    for (size_t i = 0; i < m_rows.size(); i++)
+        shown += m_rows[i].slot >= 0 ? 1 : 0;
     printf("Thumbnails: %d rows, %d showing one, window %d-%d, %d/%d cached (%d KB PSRAM)\n",
            static_cast<int>(m_rows.size()), shown, m_first.load(), m_last.load(), cached,
            CACHE_SLOTS, m_pixels ? CACHE_SLOTS * THUMB_BYTES / 1024 : 0);

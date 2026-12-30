@@ -1933,18 +1933,29 @@ void Spotify::fetchSongsPage(uint32_t generation)
         ui_lvgl_unlock();
         return;
     }
-    for (size_t i = 0; i < songs.size(); i++)
+    size_t added = 0;
+    for (; added < songs.size(); added++)
     {
-        m_thumbnails.addRow(thumbnails[i]);
-        m_songs.add(songs[i].name, songs[i].artist, songs[i].uri, songs[i].position);
+        const SongInfo& song = songs[added];
+        if (!m_songs.add(song.name, song.artist, song.uri, song.position))
+            break;
+        if (!m_thumbnails.addRow(thumbnails[added]))
+        {
+            m_songs.removeLast();
+            break;
+        }
     }
+    const bool full = added < songs.size();
+    if (full)
+        ESP_LOGW(TAG, "No PSRAM for more songs; the list stops at %d",
+                 static_cast<int>(m_songs.size()));
     m_songsNextOffset = offset + count;
-    m_songsMore       = more;
-    ui_songs_append(songs.size(), more);
-    if (limited)
-        ui_songs_set_limited(MAX_SONGS);
-    if (songs.empty() && more)
-        loadMoreSongs(); // a page of only removed tracks: the list cannot scroll to ask
+    m_songsMore       = more && !full;
+    ui_songs_append(added, m_songsMore);
+    if (limited || full)
+        ui_songs_set_limited(m_songs.size());
+    if (added == 0 && m_songsMore) // a page of only removed tracks: the list cannot scroll to ask
+        loadMoreSongs();
     const int     total  = m_songs.size();
     const int64_t heldUs = esp_timer_get_time() - start;
     ui_lvgl_unlock();

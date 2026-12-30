@@ -17,7 +17,7 @@
 #include <cstdint>
 #include <string>
 #include <vector>
-#include <PsramAllocator.hpp>
+#include <PsramChunks.hpp>
 #include "esp_http_client.h"
 #include "lvgl.h"
 
@@ -32,8 +32,11 @@ public:
     /** Forget every row. Call with the UI lock held. */
     void clear();
 
-    /** Add a row with this image URL (empty for none). Spotify task, UI lock held. */
-    void addRow(const std::string& url);
+    /**
+     * Add a row with this image URL (empty for none). Spotify task, UI lock held. Returns false,
+     * adding nothing, when PSRAM is full.
+     */
+    bool addRow(const std::string& url);
 
     /**
      * Show cached thumbnails on the rows on screen and download one that is missing. Call from
@@ -74,12 +77,12 @@ private:
     bool             decode();
     static esp_err_t onHttpEvent(esp_http_client_event_t* event);
 
-    std::array<Slot, CACHE_SLOTS>         m_slots;
-    std::vector<Row, PsramAllocator<Row>> m_rows; ///< One per song row, in PSRAM
-    PsramStrings                          m_urls; ///< Image URLs of the rows
-    std::atomic<int>                      m_first{-1};
-    std::atomic<int>                      m_last{-1};
-    uint32_t                              m_tick = 0;
+    std::array<Slot, CACHE_SLOTS> m_slots;
+    ChunkedArray<Row, 1024>       m_rows; ///< One per song row, in 8 KB chunks
+    PsramStrings                  m_urls; ///< Image URLs of the rows
+    std::atomic<int>              m_first{-1};
+    std::atomic<int>              m_last{-1};
+    uint32_t                      m_tick = 0;
 
     uint8_t*                 m_pixels        = nullptr; ///< CACHE_SLOTS thumbnails, in PSRAM
     uint8_t*                 m_decoded       = nullptr; ///< One decoded thumbnail, in PSRAM
