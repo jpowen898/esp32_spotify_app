@@ -15,6 +15,9 @@
 #include "ui_list.h"
 #include "ui_wifi.h"
 
+LV_IMG_DECLARE(ui_img_shuffle_on);
+LV_IMG_DECLARE(ui_img_shuffle_smart);
+
 #define SCREEN_SIZE 360
 #define DIM_OPA 56           ///< Whole cover: tames white covers, keeps the art vivid
 #define SHADE_OPA 165        ///< Lower part: under the title, buttons and times
@@ -28,9 +31,7 @@
 #define ARC_TOUCH_INNER_R 160     ///< Touches this far from the centre or further are on the ring
 #define ARC_TOUCH_END_TOLERANCE 5 ///< Degrees past either end of the ring that still count
 #define WIFI_EXT_CLICK 5 ///< Brings the Wi-Fi disc's touch area to the 50 px of the back button
-#define SPARKLE_SIZE 18  ///< Smart Shuffle mark at the top right of the Shuffle button
-#define SMART_SHUFFLE_STATE LV_STATE_USER_1 ///< Shuffle button state that tints its icon
-#define SMART_SHUFFLE_TINT_OPA 150
+#define SMART_SHUFFLE_STATE LV_STATE_USER_1 ///< Shuffle button state that shows the sparkle icon
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
 
@@ -40,7 +41,6 @@ static lv_color_t*  s_art_pixels[2];
 static lv_img_dsc_t s_art[2];
 static int          s_art_shown    = 0;      ///< Buffer the art image points at
 static int          s_art_prepared = -1;     ///< Buffer holding a cover not yet shown, or -1
-static lv_obj_t*    s_sparkle;               ///< Smart Shuffle mark on the Shuffle button
 static uint8_t      s_row_keep[SCREEN_SIZE]; ///< Share of each art row left after dim and shade
 
 static void build_row_keep(void)
@@ -147,25 +147,16 @@ static void style_top_control(lv_obj_t* control)
     lv_obj_set_style_radius(control, LV_RADIUS_CIRCLE, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
-/// Build the Smart Shuffle look: a four-pointed sparkle, hidden for now, and a green icon tint.
-static void build_sparkle(void)
+/// Give the Shuffle button its "on" icons: the arrows of the "off" icon in the accent colour with
+/// a dot under them, and for Smart Shuffle a sparkle in place of one tail.
+static void style_shuffle(void)
 {
-    static const lv_point_t points[] = {{9, 0},  {12, 6}, {18, 9}, {12, 12}, {9, 18},
-                                        {6, 12}, {0, 9},  {6, 6},  {9, 0}};
-    lv_obj_add_flag(ui_Shuffle_Btn, LV_OBJ_FLAG_OVERFLOW_VISIBLE); // the sparkle hangs off a corner
-    s_sparkle = lv_line_create(ui_Shuffle_Btn);
-    lv_line_set_points(s_sparkle, points, sizeof(points) / sizeof(points[0]));
-    lv_obj_set_size(s_sparkle, SPARKLE_SIZE + 2, SPARKLE_SIZE + 2);
-    lv_obj_align(s_sparkle, LV_ALIGN_TOP_RIGHT, 18, -18);
-    lv_obj_set_style_line_width(s_sparkle, 2, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_line_rounded(s_sparkle, true, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_line_color(s_sparkle, lv_color_hex(UI_COLOR_ACCENT),
-                                LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_add_flag(s_sparkle, LV_OBJ_FLAG_HIDDEN);
-
-    const lv_style_selector_t smart = LV_PART_MAIN | LV_STATE_CHECKED | SMART_SHUFFLE_STATE;
-    lv_obj_set_style_bg_img_recolor(ui_Shuffle_Btn, lv_color_hex(UI_COLOR_ACCENT), smart);
-    lv_obj_set_style_bg_img_recolor_opa(ui_Shuffle_Btn, SMART_SHUFFLE_TINT_OPA, smart);
+    const lv_style_selector_t on    = LV_PART_MAIN | LV_STATE_CHECKED;
+    const lv_style_selector_t smart = on | SMART_SHUFFLE_STATE;
+    lv_obj_set_style_bg_img_src(ui_Shuffle_Btn, &ui_img_shuffle_on, on);
+    lv_obj_set_style_bg_img_src(ui_Shuffle_Btn, &ui_img_shuffle_smart, smart);
+    lv_obj_set_style_bg_img_recolor(ui_Shuffle_Btn, lv_color_hex(UI_COLOR_ACCENT), on);
+    lv_obj_set_style_bg_img_recolor_opa(ui_Shuffle_Btn, LV_OPA_COVER, on);
 }
 
 static void wifi_clicked(lv_event_t* e)
@@ -240,7 +231,7 @@ void ui_now_playing_init(void)
         style_control(buttons[i], LV_STATE_CHECKED);
     }
 
-    build_sparkle();
+    style_shuffle();
 
     style_top_control(ui_Now_Playing_Back_Btn);
     lv_obj_set_size(ui_Now_Playing_Back_Btn, 40 + 2 * TOP_CONTROL_PAD, 40 + 2 * TOP_CONTROL_PAD);
@@ -250,18 +241,14 @@ void ui_now_playing_init(void)
     make_arc_ring_only();
 }
 
-void ui_now_playing_set_smart_shuffle(bool on)
+void ui_now_playing_set_shuffle(bool on, bool smart)
 {
-    if (on == lv_obj_has_state(ui_Shuffle_Btn, SMART_SHUFFLE_STATE))
-        return;
     if (on)
-    {
-        lv_obj_add_state(ui_Shuffle_Btn, SMART_SHUFFLE_STATE);
-        lv_obj_clear_flag(s_sparkle, LV_OBJ_FLAG_HIDDEN);
-    }
+        lv_obj_add_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
     else
-    {
+        lv_obj_clear_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
+    if (on && smart)
+        lv_obj_add_state(ui_Shuffle_Btn, SMART_SHUFFLE_STATE);
+    else
         lv_obj_clear_state(ui_Shuffle_Btn, SMART_SHUFFLE_STATE);
-        lv_obj_add_flag(s_sparkle, LV_OBJ_FLAG_HIDDEN);
-    }
 }

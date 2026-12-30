@@ -412,11 +412,11 @@ int main(int argc, char** argv)
 
     ui_devices_set_chip_text("Living Room TV");
     snapshot(ui_Now_Playing_Screen, "now_playing");
-    lv_obj_add_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
-    ui_now_playing_set_smart_shuffle(true);
+    ui_now_playing_set_shuffle(true, false);
+    snapshot(ui_Now_Playing_Screen, "now_playing_shuffle");
+    ui_now_playing_set_shuffle(true, true);
     snapshot(ui_Now_Playing_Screen, "now_playing_smart_shuffle");
-    ui_now_playing_set_smart_shuffle(false);
-    lv_obj_clear_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
+    ui_now_playing_set_shuffle(false, false);
     ui_volume_show(42);
     snapshot(ui_Now_Playing_Screen, "now_playing_volume");
     show_album_art(COVER_STRIPES);

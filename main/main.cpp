@@ -141,15 +141,8 @@ static void ui_update_task(void* arg)
             lv_obj_clear_state(ui_Play_Button, LV_STATE_CHECKED);
         }
 
-        if (sp.getPlaybackState().shuffle_state)
-        {
-            lv_obj_add_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
-        }
-        else
-        {
-            lv_obj_clear_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
-        }
-        ui_now_playing_set_smart_shuffle(sp.getPlaybackState().smart_shuffle);
+        ui_now_playing_set_shuffle(sp.getPlaybackState().shuffle_state,
+                                   sp.getPlaybackState().smart_shuffle);
 
         if (std::string(lv_label_get_text(ui_Song_Label)) !=
             sp.getCurrentlyPlayingInfo().currentTrack.name)
