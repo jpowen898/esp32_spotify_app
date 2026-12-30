@@ -14,6 +14,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_battery.h"
+#include "ui_notice.h"
 #include "ui_devices.h"
 #include "ui_now_playing.h"
 #include "ui_playlists.h"
@@ -394,6 +395,7 @@ int main(int argc, char** argv)
     const ui_volume_callbacks_t volume_callbacks = {0};
     ui_volume_init(&volume_callbacks);
     ui_battery_init();
+    ui_notice_init();
     ui_now_playing_init();
     const ui_playlists_callbacks_t playlist_callbacks = {.load_more     = count_load_more,
                                                          .visible_songs = note_visible_songs,
@@ -417,6 +419,9 @@ int main(int argc, char** argv)
     ui_now_playing_set_shuffle(true, true);
     snapshot(ui_Now_Playing_Screen, "now_playing_smart_shuffle");
     ui_now_playing_set_shuffle(false, false);
+    ui_notice_show("Couldn't change shuffle");
+    snapshot(ui_Now_Playing_Screen, "now_playing_notice");
+    ui_notice_hide();
     ui_volume_show(42);
     snapshot(ui_Now_Playing_Screen, "now_playing_volume");
     show_album_art(COVER_STRIPES);

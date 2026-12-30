@@ -26,7 +26,8 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
   `ui_volume.c` turns the Now Playing arc into a volume slider while the volume overlay is shown.
   `ui_now_playing.c` keeps the Now Playing screen readable over album art, makes its Wi-Fi icon
   open the Wi-Fi screen, and lets only touches on the ring reach the seek arc.
-  `ui_battery.c` is the battery icon on LVGL's top layer, above every screen.
+  `ui_battery.c` is the battery icon on LVGL's top layer, above every screen, and `ui_notice.c`
+  is a short error message there that a tap closes.
 - `components/battery`: reads the supply rail on GPIO 1 (BATT_ADC) with the ADC one-shot driver.
   On USB the rail reads above a full cell, so the cell level is unknown; no charger status pin
   reaches the ESP32-S3.

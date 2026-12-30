@@ -53,6 +53,7 @@ namespace
 {
 const char* SPOTIFY_CAST_APP_ID = "CC32E753"; ///< Cast app ID that opens Spotify on a TV
 
+const int64_t  SHUFFLE_HOLD_US          = 3000000; ///< How long a shuffle change is trusted
 const int      TV_CONNECT_TIMEOUT_MS    = 4000;
 const int      TV_DISCOVERY_ATTEMPTS    = 10; ///< Device list polls after waking the TV
 const int      TV_DISCOVERY_PERIOD_MS   = 1500;
@@ -537,14 +538,28 @@ void Spotify::task()
                 }
                 break;
 
-                case SpotifyActionType::ToggleShuffle:
+                case SpotifyActionType::SetShuffle:
                 {
+                    const bool on = action->int_param != 0;
                     m_spotifyClient.put(
-                        "me/player/shuffle?state=" +
-                            std::string(m_playbackState.shuffle_state ? "false" : "true"),
-                        "", true);
+                        "me/player/shuffle?state=" + std::string(on ? "true" : "false"), "", true);
+                    const int status = m_spotifyClient.lastStatusCode();
+                    if (status >= 200 && status < 300)
+                    {
+                        // Spotify can still report the old mode for a moment, so the change is
+                        // taken as made and player states that disagree are ignored meanwhile.
+                        m_playbackState.shuffle_state = on;
+                        m_playbackState.smart_shuffle = false; // the Web API cannot turn it on
+                        m_shuffleHoldUntilUs          = esp_timer_get_time() + SHUFFLE_HOLD_US;
+                        requestQueue(); // shuffling reorders what plays next
+                    }
+                    else
+                    {
+                        ESP_LOGW(TAG, "Shuffle was not changed (HTTP %d)", status);
+                        m_shuffleFailures++;
+                    }
+                    m_shufflePending--;
                     updatePlaybackState();
-                    requestQueue(); // shuffling reorders what plays next
                 }
                 break;
 
@@ -1020,9 +1035,12 @@ bool Spotify::fetchPlaybackState()
         return false;
     }
 
-    m_playbackState.is_playing    = jsonBool(*resp, "is_playing");
-    m_playbackState.shuffle_state = jsonBool(*resp, "shuffle_state");
-    m_playbackState.smart_shuffle = jsonBool(*resp, "smart_shuffle");
+    m_playbackState.is_playing = jsonBool(*resp, "is_playing");
+    if (esp_timer_get_time() >= m_shuffleHoldUntilUs)
+    {
+        m_playbackState.shuffle_state = jsonBool(*resp, "shuffle_state");
+        m_playbackState.smart_shuffle = jsonBool(*resp, "smart_shuffle");
+    }
     if (resp->contains("repeat_state"))
     {
         m_playbackState.repeat_state = jsonString(*resp, "repeat_state");
@@ -1507,8 +1525,21 @@ bool Spotify::updatePlaybackState()
 }
 bool Spotify::toggleShuffle()
 {
-    SpotifyAction* action = new SpotifyAction{SpotifyActionType::ToggleShuffle, m_verbose};
-    QUEUE_ACTION_AND_RET(action);
+    return setShuffle(!m_playbackState.shuffle_state);
+}
+bool Spotify::setShuffle(bool on)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::SetShuffle, m_verbose};
+    action->int_param     = on;
+    m_shufflePending++;
+    if (xQueueSend(m_actionQueue, &action, 0) != pdPASS)
+    {
+        delete action;
+        m_shufflePending--;
+        m_shuffleFailures++;
+        return false;
+    }
+    return true;
 }
 bool Spotify::setRepeatMode(const std::string& mode)
 {

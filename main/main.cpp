@@ -21,6 +21,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_battery.h"
+#include "ui_notice.h"
 #include "ui_devices.h"
 #include "ui_now_playing.h"
 #include "ui_playlists.h"
@@ -54,14 +55,43 @@ std::string ms_to_min_sec(int ms)
 const size_t ARC_MAX_VAL       = 1000;
 static bool  arc_being_touched = false;
 
-const int64_t               VOLUME_OVERLAY_MS = 5000; ///< How long it outlives a volume change
-const uint32_t              BATTERY_SAMPLE_MS = 10000;
+const int64_t  VOLUME_OVERLAY_MS  = 5000; ///< How long it outlives a volume change
+const int64_t  SHUFFLE_CONFIRM_MS = 4000; ///< How long Spotify has to confirm a tapped shuffle mode
+const uint32_t BATTERY_SAMPLE_MS  = 10000;
 static std::atomic<int64_t> volume_overlay_until_ms{0};
-static int volume_from_arc = -1; ///< Level dragged on the arc and not yet sent (LVGL lock)
+/// Mode the Shuffle button was tapped to and Spotify has not confirmed, or -1 (LVGL lock)
+static int     shuffle_wanted          = -1;
+static int64_t shuffle_wanted_until_ms = 0;
+static int     shuffle_failures_seen   = 0;
+static int     volume_from_arc = -1; ///< Level dragged on the arc and not yet sent (LVGL lock)
 
 static int64_t now_ms()
 {
     return esp_timer_get_time() / 1000;
+}
+
+/// Show the shuffle mode on its button. A mode just tapped shows at once, until Spotify confirms
+/// it; if the change fails or is not confirmed in time, the real mode comes back with a notice.
+static void update_shuffle_button()
+{
+    const Spotify::PlaybackState& state = sp.getPlaybackState();
+    if (shuffle_wanted >= 0)
+    {
+        const bool failed = sp.shuffleFailureCount() != shuffle_failures_seen;
+        if (failed || now_ms() > shuffle_wanted_until_ms)
+        {
+            shuffle_wanted = -1;
+            ui_notice_show("Couldn't change shuffle");
+        }
+        else if (!sp.shuffleChangePending() && state.shuffle_state == (shuffle_wanted == 1))
+        {
+            shuffle_wanted = -1;
+        }
+    }
+    if (shuffle_wanted >= 0)
+        ui_now_playing_set_shuffle(shuffle_wanted == 1, false);
+    else
+        ui_now_playing_set_shuffle(state.shuffle_state, state.smart_shuffle);
 }
 
 /// Keep the volume overlay up after a volume change made on the knob or on the arc.
@@ -141,8 +171,7 @@ static void ui_update_task(void* arg)
             lv_obj_clear_state(ui_Play_Button, LV_STATE_CHECKED);
         }
 
-        ui_now_playing_set_shuffle(sp.getPlaybackState().shuffle_state,
-                                   sp.getPlaybackState().smart_shuffle);
+        update_shuffle_button();
 
         if (std::string(lv_label_get_text(ui_Song_Label)) !=
             sp.getCurrentlyPlayingInfo().currentTrack.name)
@@ -351,11 +380,16 @@ static void ui_previous_cb(lv_event_t* e)
 
 static void ui_shuffle_cb(lv_event_t* e)
 {
-    lv_event_code_t code = lv_event_get_code(e);
-    if (code == LV_EVENT_CLICKED)
-    {
-        sp.toggleShuffle();
-    }
+    if (lv_event_get_code(e) != LV_EVENT_CLICKED)
+        return;
+
+    const bool shown =
+        shuffle_wanted >= 0 ? shuffle_wanted == 1 : sp.getPlaybackState().shuffle_state;
+    shuffle_wanted          = !shown;
+    shuffle_wanted_until_ms = now_ms() + SHUFFLE_CONFIRM_MS;
+    shuffle_failures_seen   = sp.shuffleFailureCount();
+    sp.setShuffle(!shown);
+    ui_now_playing_set_shuffle(!shown, false);
 }
 
 static void ui_open_devices_cb(void)
@@ -609,6 +643,7 @@ extern "C" void app_main(void)
     ui_now_playing_init();
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
     ui_battery_init();
+    ui_notice_init();
     lv_timer_ready(lv_timer_create(battery_timer_cb, BATTERY_SAMPLE_MS, NULL));
 
     // adjust all scrollable containers to start at top

@@ -280,6 +280,25 @@ public:
     bool toggleShuffle();
 
     /**
+     * @brief Turn shuffle mode on or off. The request is sent later by the Spotify task;
+     * shuffleChangePending() and shuffleFailureCount() tell how it went.
+     * @return true if the request was queued
+     */
+    bool setShuffle(bool on);
+
+    /// True while a setShuffle() request has not been answered yet
+    bool shuffleChangePending() const
+    {
+        return m_shufflePending > 0;
+    }
+
+    /// Number of setShuffle() requests that Spotify refused or that never reached it
+    int shuffleFailureCount() const
+    {
+        return m_shuffleFailures;
+    }
+
+    /**
      * @brief Set the repeat mode
      * @param mode Repeat mode ("off", "context", "track")
      * @return true if successful, false otherwise
@@ -593,10 +612,13 @@ private:
     int                       m_playlistsRetries     = 0;
     int64_t                   m_playlistsRetryAtUs   = 0;
     ///< Open playlist state below is written under the UI lock: openPlaylist() resets it
-    std::string           m_openPlaylistId; ///< ID of the playlist the songs belong to
-    SongList              m_songs;
-    int                   m_songsNextOffset = 0; ///< API offset of the next page
-    bool                  m_songsMore       = false;
+    std::string      m_openPlaylistId; ///< ID of the playlist the songs belong to
+    SongList         m_songs;
+    int              m_songsNextOffset = 0; ///< API offset of the next page
+    bool             m_songsMore       = false;
+    std::atomic<int> m_shufflePending{0};      ///< setShuffle() requests not yet answered
+    std::atomic<int> m_shuffleFailures{0};     ///< Value of shuffleFailureCount()
+    int64_t          m_shuffleHoldUntilUs = 0; ///< Until then a shuffle change just made is trusted
     std::atomic<bool>     m_queueingSongs{false};     ///< QueueSongs actions are adding a playlist
     std::atomic<uint32_t> m_songsGeneration{0};       ///< Bumped each time a playlist is opened
     uint32_t              m_songsRetryGeneration = 0; ///< Playlist the retry state belongs to
@@ -864,7 +886,7 @@ private:
         Previous,               ///< Skip to previous track
         Seek,                   ///< Seek to a specific position in the currently playing track
         SetVolume,              ///< Change playback volume
-        ToggleShuffle,          ///< Toggle shuffle mode on/off
+        SetShuffle,             ///< Turn shuffle mode on or off (int_param)
         SetRepeatMode,          ///< Set repeat mode
         UpdateCurrentlyPlaying, ///< Refresh currently playing track information
         UpdatePlaybackState,    ///< Refresh playback state information
@@ -938,8 +960,8 @@ private:
                     return "SetVolume";
                 case SpotifyActionType::Seek:
                     return "Seek";
-                case SpotifyActionType::ToggleShuffle:
-                    return "ToggleShuffle";
+                case SpotifyActionType::SetShuffle:
+                    return "SetShuffle";
                 case SpotifyActionType::SetRepeatMode:
                     return "SetRepeatMode";
                 case SpotifyActionType::UpdateCurrentlyPlaying:
