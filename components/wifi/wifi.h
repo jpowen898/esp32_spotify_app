@@ -4,7 +4,8 @@
  *
  * Joins the network stored in the wifi_ssid and wifi_password params at startup, and lets the
  * Wi-Fi settings screen scan for networks and join another one. State changes are reported by
- * polling: espwifi_change_count() moves whenever the status or the scan results change.
+ * polling: espwifi_change_count() moves whenever the status or the scan results change. Within the
+ * network it keeps to a strong access point by roaming between them (see roam.h).
  */
 
 #ifndef ESP_WIFI_BSP_H
@@ -39,6 +40,7 @@ typedef struct
     char            ssid[ESPWIFI_SSID_LEN]; ///< Network in use, being joined, or last tried
     bool            wrong_password;         ///< With ESPWIFI_FAILED: the password was refused
     bool            scanning;
+    int8_t          rssi; ///< With ESPWIFI_CONNECTED: signal of the access point in use, in dBm
 } espwifi_status_t;
 
 void espwifi_Init(void);
@@ -51,7 +53,10 @@ void espwifi_scan(void);
 /** Copy the networks found by the last scan, strongest first. Returns how many were copied. */
 int espwifi_get_networks(espwifi_network_t* networks, int max);
 
-/** Store a network in the params and join it. An empty password means an open network. */
+/**
+ * Store a network in the params and join it. An empty password means an open network. A new
+ * password that is refused is reported as wrong after two retries.
+ */
 void espwifi_connect(const char* ssid, const char* password);
 
 /** Join the network stored in the params again. */
@@ -61,5 +66,8 @@ void espwifi_get_status(espwifi_status_t* status);
 
 /** Counter that moves whenever the status or the scan results change. */
 uint32_t espwifi_change_count(void);
+
+/** Counter that moves when the signal in the status changes by a few dB. */
+uint32_t espwifi_signal_change_count(void);
 
 #endif // ESP_WIFI_BSP_H

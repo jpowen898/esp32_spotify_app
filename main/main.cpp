@@ -206,11 +206,19 @@ static void apply_encoder_scroll()
         lv_obj_scroll_by_bounded(ui_Accounts_Container, 0, scroll_amount, LV_ANIM_ON);
 }
 
-/// Put the Wi-Fi state and the scan results on the Wi-Fi settings screen.
-static void show_wifi_state()
+/// Describe the signal of the access point in use, such as "Signal good (-64 dBm)".
+static std::string wifi_signal_text(int rssi)
 {
-    espwifi_status_t status;
-    espwifi_get_status(&status);
+    const char* quality = rssi > -60   ? "strong"
+                          : rssi > -70 ? "good"
+                          : rssi > -80 ? "weak"
+                                       : "poor";
+    return std::string("Signal ") + quality + " (" + std::to_string(rssi) + " dBm)";
+}
+
+/// Put the Wi-Fi state, with the signal, on the Settings entry and above the network list.
+static void show_wifi_status(const espwifi_status_t& status)
+{
     const std::string ssid = status.ssid;
 
     std::string summary = "Not connected";
@@ -218,7 +226,7 @@ static void show_wifi_state()
     if (status.state == ESPWIFI_CONNECTED)
     {
         summary = ssid;
-        detail  = "Connected to " + ssid;
+        detail  = "Connected to " + ssid + "\n" + wifi_signal_text(status.rssi);
     }
     else if (status.state == ESPWIFI_CONNECTING)
     {
@@ -230,6 +238,15 @@ static void show_wifi_state()
         detail = "Could not join " + ssid + (status.wrong_password ? ". Check the password." : ".");
     }
     ui_wifi_set_status(summary.c_str(), detail.c_str());
+}
+
+/// Put the Wi-Fi state and the scan results on the Wi-Fi settings screen.
+static void show_wifi_state()
+{
+    espwifi_status_t status;
+    espwifi_get_status(&status);
+    const std::string ssid = status.ssid;
+    show_wifi_status(status);
 
     espwifi_network_t networks[ESPWIFI_MAX_NETWORKS];
     ui_wifi_network_t rows[ESPWIFI_MAX_NETWORKS];
@@ -277,6 +294,16 @@ static void ui_poll_timer_cb(lv_timer_t* timer)
     {
         wifi_change_seen = wifi_change;
         show_wifi_state();
+    }
+    static uint32_t signal_change_seen = 0;
+    const uint32_t  signal_change      = espwifi_signal_change_count();
+    if (signal_change != signal_change_seen)
+    {
+        // Only the status line, so that redrawing the rows does not swallow a tap on one.
+        signal_change_seen = signal_change;
+        espwifi_status_t status;
+        espwifi_get_status(&status);
+        show_wifi_status(status);
     }
     apply_encoder_scroll();
 }

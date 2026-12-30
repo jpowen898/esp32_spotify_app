@@ -23,7 +23,8 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
   `ui_volume.c` turns the Now Playing arc into a volume slider while the volume overlay is shown.
 - `components/param`: NVS-backed `params::Param<T>` settings.
 - `components/console_commands`, `components/wifi`: serial console commands, and the Wi-Fi
-  station with the scan and connect calls behind the Wi-Fi settings screen.
+  station with the scan and connect calls behind the Wi-Fi settings screen. `roam.cpp` keeps the
+  station on a strong access point of a mesh network and holds the `wifi` console command.
 - `tools/`: host-side helpers. `sq_studio_prj/`: the SquareLine Studio project.
 - `docs/link.html`: static page, hosted on HTTPS, that Spotify redirects a phone to while an
   account is being linked. It sends the phone on to the knob.
@@ -64,6 +65,9 @@ idf.py build
 | `tv_name`                                                | Spotify device name of the TV; empty picks the first TV                  |
 | `tv_ip`                                                  | TV Cast address, used to wake it and open its Spotify app                |
 | `volume_ip`                                              | Cast receiver whose volume the knob steps while the TV plays             |
+| `roam_rssi`                                              | Signal in dBm below which the knob looks for a stronger access point     |
+
+A negative value needs `--` before the name: `param set -- roam_rssi -75`.
 
 ## UI
 

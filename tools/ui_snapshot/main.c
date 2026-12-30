@@ -176,7 +176,7 @@ int main(int argc, char** argv)
         {"Coffee Shop Guest", false, false}, {"A Network Name That Is 32 Chars!", true, false},
         {"Neighbour", true, false},
     };
-    ui_wifi_set_status("Home Network", "Connected to Home Network");
+    ui_wifi_set_status("Home Network", "Connected to Home Network\nSignal strong (-52 dBm)");
     ui_wifi_set_networks(networks, 5, false);
     snapshot(ui_Settings_Screen, "settings");
     snapshot(ui_Wifi_Screen, "wifi");
