@@ -297,6 +297,13 @@ I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
   - List the linked accounts `spotify users`
   - Switch to an account `spotify user <number>`, forget one `spotify removeUser <number>`
   - Start or stop serving the account link page `spotify link`, `spotify linkStop`
+  - Turn on or off showing the next queued song the moment a song ends `spotify guess` (on at boot). The knob then asks Spotify a second
+    later and corrects the screen if something else plays. `track` log lines show each change and how long Spotify took to confirm it.
+  - Add a song to the queue `spotify queue spotify:track:<id>`. The queue is read again at the next poll, once for a run of additions.
+  - Start the Spotify AI DJ `spotify dj`. While the DJ talks between songs the knob shows "Spotify DJ" and, with the `dj_mute` param on (the
+    default), turns the knob volume to 0 and puts it back when the next song starts, unless the knob was turned in between. `spotify djMute`
+    turns the mute off or on and saves the choice. The knob recognises the DJ talking from Spotify reporting the DJ playlist as the context
+    with no item, so the mute starts within about two seconds of the voice and ends within about one second of the song.
 - Cast volume `cast status`, `cast up`, `cast down`. Shows the state of the connection to the `volume_ip` receiver, or steps its volume by one knob detent.
 - Param Console Command
   - List all parameters `param list`

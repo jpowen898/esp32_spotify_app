@@ -57,11 +57,12 @@ public:
      */
     struct TrackInfo
     {
-        std::string name;        ///< Track name
-        std::string artist;      ///< Every artist of the track, comma separated
-        std::string album;       ///< Album name
-        std::string track_uri;   ///< Spotify URI for the track
-        int         duration_ms; ///< Track duration in milliseconds
+        std::string name;            ///< Track name
+        std::string artist;          ///< Every artist of the track, comma separated
+        std::string album;           ///< Album name
+        std::string track_uri;       ///< Spotify URI for the track
+        int         duration_ms = 0; ///< Track duration in milliseconds
+        std::string art_url;         ///< URL of the track's album art image
 
         /**
          * @brief Convert track information to string representation
@@ -101,11 +102,11 @@ public:
      */
     struct CurrentlyPlayingInfo
     {
-        TrackInfo   currentTrack; ///< Information about the currently playing track
-        std::string context_uri;  ///< URI of the context (playlist, album, etc.) being played
-        int         progress_ms;  ///< Playback progress in milliseconds at timestamp
-        uint64_t    timestamp_ms; ///< Timestamp when progress was last updated
-        AlbumArt    album_art;    ///< Album art for the currently playing track
+        TrackInfo   currentTrack;     ///< Information about the currently playing track
+        std::string context_uri;      ///< URI of the context (playlist, album, etc.) being played
+        int         progress_ms  = 0; ///< Playback progress in milliseconds at timestamp
+        uint64_t    timestamp_ms = 0; ///< Timestamp when progress was last updated
+        AlbumArt    album_art;        ///< Album art for the currently playing track
 
         /**
          * @brief Get current playback progress accounting for elapsed time
@@ -504,6 +505,25 @@ private:
 
     AlbumArt m_nextAlbumArt; ///< Album art for the next track (pre-loaded for caching)
 
+    std::atomic<bool> m_guessNextTrack{true}; ///< Show the queued track as soon as one ends
+    std::string       m_guessedFromUri;    ///< Track the knob moved on from, until Spotify confirms
+    uint64_t          m_guessedAtMs   = 0; ///< When the knob moved on
+    bool              m_guessedBySkip = false; ///< The guess followed a skip, not a track end
+    std::string       m_endHandledUri;    ///< Track whose expected end has already been acted on
+    uint64_t          m_lastPollMs   = 0; ///< When the playing track was last asked for
+    uint64_t          m_confirmDueMs = 0; ///< When to ask again after a guess; 0 when none
+    TrackInfo         m_trackBeforeGuess; ///< Shown again if a guess is dropped unconfirmed
+    std::string       m_artPendingUrl;    ///< Album art queued for download
+    std::string       m_artFailedUrl;     ///< Album art that failed; not retried for this track
+    bool m_queueStale = false;            ///< Songs were queued; refresh the queue at the next poll
+
+    params::Param<bool> m_djMuteParam = {"dj_mute", true}; ///< Silence the AI DJ's voice
+    bool                m_djContext   = false; ///< The latest report named the DJ as the context
+    bool                m_djTalking   = false; ///< The DJ is talking between tracks
+    int                 m_djMutedFrom = -1;    ///< Volume before the DJ was muted, or -1
+    bool                m_djMutedCast = false; ///< The mute went to the Cast receiver
+    std::string         m_djMutedDevice;       ///< Spotify device the mute went to otherwise
+
     std::atomic<bool> m_volumeCmdInProgress{false};
     std::atomic<int>  m_desiredVolume{-1};
     uint64_t          m_lastVolumeChangeTimeMs = 0;
@@ -632,9 +652,50 @@ private:
     void displayCurrentAlbumArt();
 
     /**
-     * @brief Switch to next album art (currently just clears current)
+     * @brief Show the art of the playing track: the pre-loaded next art if it matches, else a
+     * download. The image is hidden or pointed at new pixels before any pixels are freed.
      */
-    void switchToNextAlbumArt();
+    void showTrackArt();
+
+    /// Take a currently-playing response, reconciling it with a guessed track change.
+    void applyCurrentlyPlaying(const json& resp);
+
+    /**
+     * @brief Show the first queue item as playing, ahead of Spotify's report of the change
+     * @param bySkip The change follows a skip rather than the end of the current track
+     * @return true if the knob moved on; Spotify is asked to confirm shortly after
+     */
+    bool guessNextTrack(bool bySkip);
+
+    /// Show the AI DJ as playing while it talks between tracks, muting it if dj_mute is set.
+    void onDjTalking();
+
+    /// Note that the DJ is not talking, and put back the volume its mute took away.
+    void endDjTalk();
+
+    /// Turn the knob's volume channel (Cast receiver or Spotify device) to 0, saving the level.
+    void muteForDj();
+
+    /**
+     * @brief Put the saved level back on the channel the DJ mute went to, unless the volume was
+     * changed there since. Kept for a later try while that channel cannot be reached.
+     */
+    void restoreDjVolume();
+
+    /// Set a Spotify device's volume now, from the Spotify task. Returns true on success.
+    bool putSpotifyVolume(int percent, const std::string& device_id);
+
+    /// Forget a guessed track change that Spotify will not confirm, showing the track before it.
+    void dropGuess();
+
+    /// Whether the playing track's expected end is still to be acted on.
+    bool trackEndPending();
+
+    /// How long the task may wait for an action before the playing track is due to be polled.
+    uint32_t msUntilPoll();
+
+    /// Poll the playback state and playing track, or act on the end of the current track.
+    void onPollDue();
 
     /**
      * @brief Get next song's album art URL from the queue
