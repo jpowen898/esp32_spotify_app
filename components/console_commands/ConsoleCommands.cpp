@@ -19,6 +19,33 @@
 #include <vector>
 #include <algorithm>
 
+#ifdef CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+#include <fcntl.h>
+#include <unistd.h>
+#include "driver/usb_serial_jtag.h"
+#include "linenoise/linenoise.h"
+
+/// Reads console input, sleeping when no USB host is attached. Without a host the read fails at
+/// once, and the console task would otherwise spin and starve the tasks below it.
+static ssize_t consoleRead(int fd, void* buf, size_t size)
+{
+    const ssize_t count = read(fd, buf, size);
+    if (count < 0 && !usb_serial_jtag_is_connected())
+    {
+        vTaskDelay(pdMS_TO_TICKS(200));
+    }
+    return count;
+}
+
+/// Replaces linenoise's weak default so that the console reads through consoleRead().
+extern "C" void linenoiseSetReadCharacteristics(void)
+{
+    const int fd = fileno(stdin);
+    fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK);
+    linenoiseSetReadFunction(consoleRead);
+}
+#endif // CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG
+
 #ifdef CONFIG_CONSOLE_COMMANDS_REBOOT
 ////////////////////////////////////////////////////////////////////////////////////////////////////
 // reboot command:
