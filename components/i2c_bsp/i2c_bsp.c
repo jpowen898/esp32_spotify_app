@@ -5,7 +5,9 @@
 
 static i2c_master_bus_handle_t user_i2c_port0_handle = NULL;
 i2c_master_dev_handle_t disp_touch_dev_handle = NULL;
-i2c_master_dev_handle_t drv2605_dev_handle;
+i2c_master_dev_handle_t drv2605_dev_handle = NULL;
+
+#define DRV2605_ADDR 0x5A
 
 static uint32_t i2c_data_pdMS_TICKS = 0;
 static uint32_t i2c_done_pdMS_TICKS = 0;
@@ -36,6 +38,10 @@ void i2c_master_Init(void)
 
   dev_cfg.device_address = EXAMPLE_TOUCH_ADDR;
   ESP_ERROR_CHECK(i2c_master_bus_add_device(user_i2c_port0_handle, &dev_cfg, &disp_touch_dev_handle));
+
+  // DRV2605 haptic driver on the same bus; adding it sends nothing to the chip.
+  dev_cfg.device_address = DRV2605_ADDR;
+  ESP_ERROR_CHECK(i2c_master_bus_add_device(user_i2c_port0_handle, &dev_cfg, &drv2605_dev_handle));
 }
 
 uint8_t i2c_write_buff(i2c_master_dev_handle_t dev_handle,int reg,uint8_t *buf,uint8_t len)

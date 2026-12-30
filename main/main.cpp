@@ -30,6 +30,7 @@
 #include "ConsoleCommands.h"
 #include "wifi.h"
 #include "battery.h"
+#include "haptic.h"
 #include <Spotify.hpp>
 #include <CastVolume.hpp>
 #include <atomic>
@@ -434,8 +435,10 @@ static void user_encoder_loop_task(void* arg)
             // change volume only on Now Playing screen
             if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
             {
-                if (sp.changeVolume(-2))
+                const bool changed = sp.changeVolume(-2);
+                if (changed)
                     extend_volume_overlay();
+                haptic_volume_feedback(changed);
             }
             else if (is_list_screen(act_scr))
             {
@@ -449,8 +452,10 @@ static void user_encoder_loop_task(void* arg)
             // change volume only on Now Playing screen
             if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
             {
-                if (sp.changeVolume(2))
+                const bool changed = sp.changeVolume(2);
+                if (changed)
                     extend_volume_overlay();
+                haptic_volume_feedback(changed);
             }
             else if (is_list_screen(act_scr))
             {
@@ -464,6 +469,7 @@ extern "C" void app_main(void)
 {
     ConsoleCommandsInit();
     battery_init();
+    haptic_init();
     espwifi_Init();
     CastVolume::getInstance().start();
     ESP_LOGI(TAG, "Starting Spotify App\n");
