@@ -23,6 +23,8 @@
 #define TOP_CONTROL_PAD 5
 #define SONG_WIDTH 280 ///< Song and artist scroll inside these widths when they are longer
 #define ARTIST_WIDTH 260
+#define ARC_TOUCH_INNER_R 160     ///< Touches this far from the centre or further are on the ring
+#define ARC_TOUCH_END_TOLERANCE 5 ///< Degrees past either end of the ring that still count
 #define WIFI_EXT_CLICK 5 ///< Brings the Wi-Fi disc's touch area to the 50 px of the back button
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
@@ -131,6 +133,38 @@ static void make_wifi_tappable(void)
     lv_obj_add_event_cb(ui_Wifi_Indicator, wifi_clicked, LV_EVENT_CLICKED, NULL);
 }
 
+/// Lets only touches on the ring at the screen edge reach the arc, and not those on the screen
+/// inside it or in the gap between the ring's ends. Runs after the arc's own hit test.
+static void arc_hit_test(lv_event_t* e)
+{
+    lv_obj_t*           arc  = lv_event_get_target(e);
+    lv_hit_test_info_t* info = lv_event_get_param(e);
+    lv_area_t           coords;
+    lv_obj_get_coords(arc, &coords);
+    const int32_t dx = info->point->x - (coords.x1 + coords.x2) / 2;
+    const int32_t dy = info->point->y - (coords.y1 + coords.y2) / 2;
+    if (dx * dx + dy * dy < ARC_TOUCH_INNER_R * ARC_TOUCH_INNER_R)
+    {
+        info->res = false;
+        return;
+    }
+
+    // Angles grow clockwise from 3 o'clock, as LVGL draws the arc.
+    const int start  = lv_arc_get_bg_angle_start(arc) + ((lv_arc_t*) arc)->rotation;
+    const int length = (lv_arc_get_bg_angle_end(arc) - lv_arc_get_bg_angle_start(arc) + 360) % 360;
+    const int past_start = (lv_atan2(dy, dx) - start + ARC_TOUCH_END_TOLERANCE + 720) % 360;
+    info->res            = past_start <= length + 2 * ARC_TOUCH_END_TOLERANCE;
+}
+
+/// Gives the arc its ring-shaped hit test. The screen keeps a press that starts on it, as other
+/// objects do, so a swipe from the middle that ends on the ring does not seek.
+static void make_arc_ring_only(void)
+{
+    lv_obj_add_flag(ui_Now_Playing_Screen, LV_OBJ_FLAG_PRESS_LOCK);
+    lv_obj_add_flag(ui_Now_Playing_Arc, LV_OBJ_FLAG_ADV_HITTEST);
+    lv_obj_add_event_cb(ui_Now_Playing_Arc, arc_hit_test, LV_EVENT_HIT_TEST, NULL);
+}
+
 void ui_now_playing_init(void)
 {
     // Hidden until a cover arrives, so the screen starts with the same look it has without art.
@@ -157,4 +191,5 @@ void ui_now_playing_init(void)
     style_top_control(ui_Wifi_Indicator);
     lv_obj_set_style_pad_all(ui_Wifi_Indicator, TOP_CONTROL_PAD, LV_PART_MAIN | LV_STATE_DEFAULT);
     make_wifi_tappable();
+    make_arc_ring_only();
 }

@@ -4,9 +4,9 @@
  *
  * Restyles the generated Now Playing screen so its text and controls stay readable over any album
  * cover: a shade over the lower part of the art, white text, and dark backings behind the
- * buttons. A song title or artist list too long for the screen scrolls. A tap on the Wi-Fi
- * icon opens the Wi-Fi settings. Plain LVGL with no knowledge of
- * Spotify. Call with the LVGL lock held.
+ * buttons. A song title or artist list too long for the screen scrolls. A tap on the Wi-Fi icon
+ * opens the Wi-Fi settings, and only touches on the ring at the screen edge reach the seek arc.
+ * Plain LVGL with no knowledge of Spotify. Call with the LVGL lock held.
  */
 
 #ifndef UI_NOW_PLAYING_H

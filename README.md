@@ -82,6 +82,7 @@ user1_refresh = **************************************************
   any cover.
 - A song title or artist list too long for the screen scrolls. Every artist of the track is listed.
 - The Wi-Fi icon at the top opens the Wi-Fi settings.
+- Touch or drag the ring at the edge of the screen to seek. Touches inside the ring, or in the gap at the bottom between its ends, do not seek.
 
 # Devices, Play on TV and Cast volume
 
