@@ -289,6 +289,8 @@ int main(int argc, char** argv)
     snapshot(ui_PlayList_Screen, "songs");
     show_thumbnails(20);
     snapshot(ui_PlayList_Screen, "songs_thumbs");
+    ui_songs_set_thumb(1, NULL); // evicted from the cache
+    snapshot(ui_PlayList_Screen, "songs_thumb_evicted");
     lv_obj_scroll_to_y(ui_Songs_Container, 3 * 50, LV_ANIM_OFF);
     snapshot(ui_PlayList_Screen, "songs_thumbs_scrolled");
     scroll_to_end(ui_Songs_Container);

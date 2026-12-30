@@ -18,8 +18,10 @@ namespace
 const char*       TAG             = "Thumbnails";
 constexpr int     THUMB_BYTES     = UI_THUMB_SIZE * UI_THUMB_SIZE * 2; // RGB565
 constexpr int     MAX_JPEG_BYTES  = 32 * 1024; ///< Spotify's 64 px album images are 2 to 5 KB
-constexpr int     HTTP_TIMEOUT_MS = 5000;
+constexpr int     HTTP_TIMEOUT_MS = 3000;      ///< Covers a new TLS connection, about 750 ms
 constexpr int64_t IDLE_CLOSE_US   = 30 * 1000 * 1000; ///< Drop the CDN connection after this
+constexpr int64_t STALE_FAIL_US   = 1000 * 1000; ///< A closed connection fails faster than this
+constexpr int64_t PAUSE_US        = 30 * 1000 * 1000; ///< No downloads this long after a failed one
 } // namespace
 
 bool SpotifyThumbnails::setWindow(int first, int last)
@@ -113,6 +115,9 @@ bool SpotifyThumbnails::service()
         m_http = nullptr;
     }
 
+    if (esp_timer_get_time() < m_pausedUntilUs)
+        return false;
+
     const int rowCount = static_cast<int>(m_rows.size());
     int       first    = m_first;
     int       last     = std::min<int>(m_last, rowCount - 1);
@@ -136,13 +141,21 @@ bool SpotifyThumbnails::service()
     if (missing.empty())
         return false;
 
-    const bool ok = download(missing) && decode();
+    const Result result = download(missing);
+    const bool   ok     = result == Result::Ok && decode();
+    if (result == Result::Unreachable)
+    {
+        // Every other image would wait out the same timeout, holding up the actions behind it.
+        m_pausedUntilUs = esp_timer_get_time() + PAUSE_US;
+        return false;
+    }
     ui_lvgl_lock(-1);
     // The UI may have scrolled during the download.
     first = m_first;
     last  = std::min<int>(m_last, static_cast<int>(m_rows.size()) - 1);
     if (!ok)
     {
+        // The server answered, so asking again would get the same image or error.
         for (Row& row : m_rows)
             row.failed = row.failed || row.url == missing;
     }
@@ -191,11 +204,11 @@ esp_err_t SpotifyThumbnails::onHttpEvent(esp_http_client_event_t* event)
     return ESP_OK;
 }
 
-bool SpotifyThumbnails::download(const std::string& url)
+SpotifyThumbnails::Result SpotifyThumbnails::download(const std::string& url)
 {
     const int64_t start = esp_timer_get_time();
-    // A connection the CDN closed while idle fails once; the retry opens a new one.
-    for (int attempt = 0; attempt < 2; attempt++)
+    // A connection the CDN closed while idle fails at once; only then is a new one tried.
+    for (bool reused = m_http != nullptr;; reused = false)
     {
         if (!m_http)
         {
@@ -207,7 +220,7 @@ bool SpotifyThumbnails::download(const std::string& url)
             config.user_data                = this;
             m_http                          = esp_http_client_init(&config);
             if (!m_http)
-                return false;
+                return Result::Unreachable;
             m_connections++;
         }
         else
@@ -226,17 +239,18 @@ bool SpotifyThumbnails::download(const std::string& url)
             m_downloadUs += m_lastUseUs - start;
             ESP_LOGI(TAG, "Downloaded %u bytes in %" PRId64 " ms: %s", (unsigned) m_jpegLen,
                      (m_lastUseUs - start) / 1000, url.c_str());
-            return true;
+            return Result::Ok;
         }
         ESP_LOGW(TAG, "Download failed (%s, HTTP %d): %s", esp_err_to_name(err), status,
                  url.c_str());
         esp_http_client_cleanup(m_http);
         m_http = nullptr;
-        if (err == ESP_OK)
-            break; // the server answered; another try would get the same answer
+        if (err == ESP_OK || !reused || m_lastUseUs - start > STALE_FAIL_US)
+        {
+            m_failures++;
+            return err == ESP_OK ? Result::Refused : Result::Unreachable;
+        }
     }
-    m_failures++;
-    return false;
 }
 
 bool SpotifyThumbnails::decode()
@@ -286,7 +300,8 @@ void SpotifyThumbnails::printStats() const
            static_cast<int>(m_rows.size()), shown, m_first.load(), m_last.load(), cached,
            CACHE_SLOTS, m_pixels ? CACHE_SLOTS * THUMB_BYTES / 1024 : 0);
     printf("  %" PRIu32 " downloads (avg %" PRId64 " ms), %" PRIu32 " failures, %" PRIu32
-           " connections, connection %s\n",
+           " connections, connection %s%s\n",
            m_downloads, m_downloads ? m_downloadUs / 1000 / m_downloads : 0, m_failures,
-           m_connections, m_http ? "open" : "closed");
+           m_connections, m_http ? "open" : "closed",
+           esp_timer_get_time() < m_pausedUntilUs ? ", paused after a failure" : "");
 }

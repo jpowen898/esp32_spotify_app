@@ -934,7 +934,8 @@ void Spotify::task()
         }
         else if (m_spotifyClient.hasActiveUser())
         {
-            m_thumbnails.service(); // closes an idle image connection
+            // Closes an idle image connection, and resumes after a pause for a failed download.
+            m_thumbnailsPending = m_thumbnails.service();
             // update periodically if no other actions
             updateCurrentlyPlaying();
             updatePlaybackState();

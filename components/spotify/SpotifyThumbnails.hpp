@@ -5,7 +5,8 @@
  * Holds the image URL of every song row and a fixed cache of decoded thumbnails in PSRAM. The UI
  * reports which rows are on screen; the Spotify task calls service() between actions, which shows
  * cached thumbnails on those rows and downloads at most one missing image per call over a
- * kept-alive connection to the image CDN, so a playlist action never waits long behind it.
+ * kept-alive connection to the image CDN, so a playlist action never waits long behind it. A
+ * download that gets no answer pauses them all for a while; one the server refuses is not retried.
  */
 
 #ifndef __SPOTIFYTHUMBNAILS_HPP__
@@ -56,11 +57,17 @@ private:
         bool        failed = false;
     };
 
-    bool             allocate();
-    int              findSlot(const std::string& url) const;
-    int              chooseVictim(int first, int last) const;
-    void             assign(int row, int slot);
-    bool             download(const std::string& url);
+    bool allocate();
+    int  findSlot(const std::string& url) const;
+    int  chooseVictim(int first, int last) const;
+    void assign(int row, int slot);
+    enum class Result
+    {
+        Ok,
+        Refused,     ///< The server answered with an error or an unusable image
+        Unreachable, ///< No answer: timeout, DNS or connection failure
+    };
+    Result           download(const std::string& url);
     bool             decode();
     static esp_err_t onHttpEvent(esp_http_client_event_t* event);
 
@@ -70,13 +77,14 @@ private:
     std::atomic<int>              m_last{-1};
     uint32_t                      m_tick = 0;
 
-    uint8_t*                 m_pixels       = nullptr; ///< CACHE_SLOTS thumbnails, in PSRAM
-    uint8_t*                 m_decoded      = nullptr; ///< One decoded thumbnail, in PSRAM
-    uint8_t*                 m_jpeg         = nullptr; ///< Downloaded image, in PSRAM
-    size_t                   m_jpegLen      = 0;
-    bool                     m_jpegOverflow = false;
-    esp_http_client_handle_t m_http         = nullptr;
-    int64_t                  m_lastUseUs    = 0;
+    uint8_t*                 m_pixels        = nullptr; ///< CACHE_SLOTS thumbnails, in PSRAM
+    uint8_t*                 m_decoded       = nullptr; ///< One decoded thumbnail, in PSRAM
+    uint8_t*                 m_jpeg          = nullptr; ///< Downloaded image, in PSRAM
+    size_t                   m_jpegLen       = 0;
+    bool                     m_jpegOverflow  = false;
+    esp_http_client_handle_t m_http          = nullptr;
+    int64_t                  m_lastUseUs     = 0;
+    int64_t                  m_pausedUntilUs = 0; ///< Downloads wait until then after a failure
 
     uint32_t m_downloads   = 0;
     uint32_t m_failures    = 0;

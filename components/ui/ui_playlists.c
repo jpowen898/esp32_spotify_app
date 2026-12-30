@@ -383,9 +383,17 @@ int ui_songs_count(void)
 
 void ui_songs_set_thumb(int row, const lv_img_dsc_t* img)
 {
+    // A NULL source keeps the image's size and draws LVGL's "No data" box; a transparent image of
+    // the same size leaves the placeholder background showing instead.
+    static const uint8_t      clear_pixels[(UI_THUMB_SIZE + 7) / 8 * UI_THUMB_SIZE];
+    static const lv_img_dsc_t placeholder = {
+        .header    = {.cf = LV_IMG_CF_ALPHA_1BIT, .w = UI_THUMB_SIZE, .h = UI_THUMB_SIZE},
+        .data_size = sizeof(clear_pixels),
+        .data      = clear_pixels,
+    };
     if (row < 0 || row >= s_song_count)
         return;
     lv_obj_t* thumb =
         lv_obj_get_child(lv_obj_get_child(ui_Songs_Container, FIRST_SONG_CHILD + row), 0);
-    lv_img_set_src(thumb, img); // the style's fixed size wins over the image's own
+    lv_img_set_src(thumb, img ? img : &placeholder); // the style's fixed size wins
 }
