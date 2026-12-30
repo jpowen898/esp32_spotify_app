@@ -465,7 +465,4 @@ extern "C" void app_main(void)
     sp.updatePlaybackState();
     sp.requestQueue();
     sp.requestPlaylists();
-
-    while (1)
-        vTaskSuspend(NULL);
 }

@@ -96,6 +96,9 @@ Say what was verified and what was not. Format changed C and C++ files with `cla
 - Keep credentials, tokens and home network details out of commits, logs and docs.
 - While the Add account screen is open the knob serves plain HTTP on port 80, and anyone on the
   network can link a Spotify account to it.
+- Internal RAM is the scarce resource: task stacks, Wi-Fi and DMA buffers cannot live in PSRAM.
+  After adding a task or a screen, check on the device that `heap` still reports an internal
+  minimum of 20 KB or more with Wi-Fi up and the Add account screen open.
 
 ## Skills
 
