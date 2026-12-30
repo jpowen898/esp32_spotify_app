@@ -5,7 +5,8 @@
  * Register map from the TI DRV2605 datasheet (https://www.ti.com/lit/ds/symlink/drv2605.pdf).
  * The motor is set up as an LRA with the LRA effect library and played one effect at a time. Rated
  * voltage, overdrive clamp and auto-calibration are left at the chip's defaults, so the strength
- * may need tuning on the hardware.
+ * may need tuning on the hardware. The chip only finishes an effect while the UART line to the
+ * board's second chip idles high, so haptic_init() drives that line.
  */
 
 #include "haptic.h"
@@ -14,6 +15,7 @@
 #include <string.h>
 #include "Param.h"
 #include "argtable3/argtable3.h"
+#include "driver/gpio.h"
 #include "esp_console.h"
 #include "esp_log.h"
 #include "i2c_bsp.h"
@@ -34,6 +36,10 @@ constexpr uint8_t FEEDBACK_LRA          = 0x80; // N_ERM_LRA
 // Effect numbers in the ROM library, from the datasheet's list of effects.
 constexpr uint8_t EFFECT_SHARP_TICK = 24; // Sharp Tick 1, 100%
 constexpr uint8_t EFFECT_BUZZ       = 47; // Buzz 1, 100%
+
+// UART transmit line to the board's ESP32 co-processor. Left floating it sits low, and the DRV2605
+// then reports an over-current and never finishes an effect.
+constexpr gpio_num_t COPROCESSOR_UART_TX = GPIO_NUM_38;
 
 constexpr int I2C_TIMEOUT_MS = 20; // Short, as the bus is shared with the touch panel
 constexpr int MAX_FAILURES   = 3;  // Failed buzzes in a row before the driver gives up
@@ -103,6 +109,9 @@ int buzz_cmd(int argc, char** argv)
 
 void haptic_init(void)
 {
+    gpio_set_level(COPROCESSOR_UART_TX, 1);
+    gpio_set_direction(COPROCESSOR_UART_TX, GPIO_MODE_OUTPUT);
+
     s_cmd_args.buzz = arg_int1(NULL, NULL, "<1|2>", "1: volume step, 2: volume not supported");
     s_cmd_args.end  = arg_end(1);
     const esp_console_cmd_t cmd = {

@@ -22,7 +22,10 @@ extern "C"
         HAPTIC_VOLUME_REFUSED,  ///< Buzz #2: the device in use has no volume control
     } haptic_buzz_t;
 
-    /** Register the `buzz` console command. Sends nothing to the motor driver. */
+    /**
+     * Register the `buzz` console command and hold the co-processor UART line high, which the
+     * motor driver needs. Sends nothing to the motor driver.
+     */
     void haptic_init(void);
 
     /**

@@ -32,6 +32,8 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
   reaches the ESP32-S3.
 - `components/haptic`: the "buzz". The board has no buzzer; it has an LRA vibration motor on a
   DRV2605 (I2C 0x5A, on the touch bus), played with ROM library effects.
+  The DRV2605 only finishes an effect while GPIO 38, the UART line to the board's ESP32
+  co-processor, is high; `haptic_init()` drives it, and left floating it hangs the chip.
 - `components/param`: NVS-backed `params::Param<T>` settings.
 - `components/console_commands`, `components/wifi`: serial console commands, and the Wi-Fi
   station with the scan and connect calls behind the Wi-Fi settings screen. `roam.cpp` keeps the
@@ -62,6 +64,8 @@ idf.py build
   already said to flash this device in the current task. Never burn efuses.
 - The console is the ESP32-S3 USB-JTAG serial port (`/dev/serial/by-id/usb-Espressif_USB_JTAG*`,
   usually `/dev/ttyACM0`). `tools/console.py` runs console commands and prints the replies.
+  With no USB host a console read fails at once, so `ConsoleCommands.cpp` makes the console task
+  sleep between tries; without that it starves the start-up task and the knob never boots on battery.
 - Settings are NVS params read at boot: `param list`, `param set <name> <value>`, then `reboot`.
   Secret params print as asterisks. Never read or ask for their values, and let the user enter
   passwords and tokens themselves.
