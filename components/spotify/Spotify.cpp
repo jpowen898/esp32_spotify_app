@@ -431,11 +431,17 @@ void Spotify::task()
                                 (*resp)["item"]["artists"].is_array() &&
                                 !(*resp)["item"]["artists"].empty())
                             {
-                                if ((*resp)["item"]["artists"][0].contains("name"))
+                                std::string artists;
+                                for (const auto& artist : (*resp)["item"]["artists"])
                                 {
-                                    m_currentlyPlayingInfo.currentTrack.artist =
-                                        std::string((*resp)["item"]["artists"][0]["name"]);
+                                    auto name = artist.find("name");
+                                    if (name == artist.end() || !name->is_string())
+                                        continue;
+                                    if (!artists.empty())
+                                        artists += ", ";
+                                    artists += name->get<std::string>();
                                 }
+                                m_currentlyPlayingInfo.currentTrack.artist = artists;
                             }
                             if ((*resp)["item"].contains("album"))
                             {

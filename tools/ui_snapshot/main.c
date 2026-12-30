@@ -171,6 +171,12 @@ int main(int argc, char** argv)
     snapshot(ui_Now_Playing_Screen, "now_playing_art_volume_off");
     ui_volume_hide();
     snapshot(ui_Now_Playing_Screen, "now_playing_art");
+    lv_label_set_text(ui_Song_Label,
+                      "Stay Alive - From The Secret Life of Walter Mitty Soundtrack");
+    lv_label_set_text(ui_Artist_Label, "Daft Punk, Pharrell Williams, Nile Rodgers, Todd Edwards");
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_long");
+    lv_label_set_text(ui_Song_Label, "Midnight City");
+    lv_label_set_text(ui_Artist_Label, "M83");
     show_album_art(COVER_WHITE);
     snapshot(ui_Now_Playing_Screen, "now_playing_art_white");
     ui_volume_show(42);

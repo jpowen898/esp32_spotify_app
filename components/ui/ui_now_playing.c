@@ -21,6 +21,8 @@
 #define CONTROL_BG 0x000000
 #define CONTROL_OPA 180 ///< Buttons: enough to read their icons over a light cover
 #define TOP_CONTROL_PAD 5
+#define SONG_WIDTH 280 ///< Song and artist scroll inside these widths when they are longer
+#define ARTIST_WIDTH 260
 #define WIFI_EXT_CLICK 5 ///< Brings the Wi-Fi disc's touch area to the 50 px of the back button
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
@@ -91,6 +93,12 @@ static void style_text(lv_obj_t* label, uint32_t color, const lv_font_t* font)
         lv_obj_set_style_text_font(label, font, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
+static void make_scrolling(lv_obj_t* label, lv_coord_t width)
+{
+    lv_obj_set_width(label, width);
+    lv_label_set_long_mode(label, LV_LABEL_LONG_SCROLL_CIRCULAR);
+}
+
 static void style_control(lv_obj_t* control, lv_state_t state)
 {
     lv_obj_set_style_bg_color(control, lv_color_hex(CONTROL_BG), LV_PART_MAIN | state);
@@ -133,6 +141,8 @@ void ui_now_playing_init(void)
     style_text(ui_Artist_Label, COLOR_DETAIL, &lv_font_montserrat_14);
     style_text(ui_Song_Time_Played_Label, COLOR_DETAIL, NULL);
     style_text(ui_Song_Time_Remaining_Label, COLOR_DETAIL, NULL);
+    make_scrolling(ui_Song_Label, SONG_WIDTH);
+    make_scrolling(ui_Artist_Label, ARTIST_WIDTH);
 
     lv_obj_t* const buttons[] = {ui_Play_Button, ui_Skip_Forward_Btn, ui_Skip_Back_Btn,
                                  ui_Shuffle_Btn, ui_View_Queue_Btn};

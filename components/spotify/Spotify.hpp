@@ -58,7 +58,7 @@ public:
     struct TrackInfo
     {
         std::string name;        ///< Track name
-        std::string artist;      ///< Primary artist name
+        std::string artist;      ///< Every artist of the track, comma separated
         std::string album;       ///< Album name
         std::string track_uri;   ///< Spotify URI for the track
         int         duration_ms; ///< Track duration in milliseconds
