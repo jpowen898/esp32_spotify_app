@@ -40,7 +40,7 @@ static lv_obj_t*           s_prompt;
 static lv_obj_t*           s_password_box;
 static lv_obj_t*           s_keyboard;
 static char                s_ssids[MAX_ROWS][MAX_SSID_LEN + 1];
-static bool                s_secured[MAX_ROWS];
+static ui_wifi_network_t   s_networks[MAX_ROWS]; ///< Rows shown; ssid points into s_ssids
 static char                s_chosen_ssid[MAX_SSID_LEN + 1];
 
 // All four layouts share one control map: 10, 9 and 7 character keys, then the action row.
@@ -261,14 +261,18 @@ static void rescan_clicked(lv_event_t* e)
 
 static void network_clicked(lv_event_t* e)
 {
-    const int row = (int) (intptr_t) lv_event_get_user_data(e);
-    if (s_secured[row])
+    const ui_wifi_network_t* network = &s_networks[(int) (intptr_t) lv_event_get_user_data(e)];
+    if (network->connected)
     {
-        ui_wifi_ask_password(s_ssids[row]);
+        return;
+    }
+    if (network->secured && !network->known)
+    {
+        ui_wifi_ask_password(network->ssid);
     }
     else if (s_callbacks.connect)
     {
-        s_callbacks.connect(s_ssids[row], "");
+        s_callbacks.connect(network->ssid, network->known ? NULL : "");
     }
 }
 
@@ -295,6 +299,8 @@ static void key_pressed(lv_event_t* e)
 static void password_entered(lv_event_t* e)
 {
     (void) e;
+    if (lv_textarea_get_text(s_password_box)[0] == '\0')
+        return;
     if (s_callbacks.connect)
         s_callbacks.connect(s_chosen_ssid, lv_textarea_get_text(s_password_box));
     lv_textarea_set_text(s_password_box, "");
@@ -383,7 +389,8 @@ void ui_wifi_set_networks(const ui_wifi_network_t* networks, int count, bool sca
     for (int i = 0; i < count; i++)
     {
         snprintf(s_ssids[i], sizeof(s_ssids[i]), "%s", networks[i].ssid);
-        s_secured[i] = networks[i].secured;
+        s_networks[i]      = networks[i];
+        s_networks[i].ssid = s_ssids[i];
         snprintf(text, sizeof(text), "%s%s%s", networks[i].connected ? LV_SYMBOL_OK "  " : "",
                  s_ssids[i], networks[i].secured ? "" : "  (open)");
         ui_list_add_row(&s_list, text, networks[i].connected ? UI_COLOR_ACCENT : UI_COLOR_TEXT,

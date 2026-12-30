@@ -37,7 +37,9 @@ static std::mutex            s_mutex;
 static std::atomic<int>      s_state{ESPWIFI_IDLE};
 static std::atomic<bool>     s_wrong_password{false};
 static std::atomic<bool>     s_scanning{false};
-static std::atomic<bool>     s_scan_wanted{false}; ///< A scan waits for the radio to be free
+static std::atomic<bool>     s_scan_wanted{false};   ///< A scan waits for the radio to be free
+static std::atomic<bool>     s_resume_wanted{false}; ///< Go back to joining after the scan
+static std::atomic<bool>     s_ap_missing{false};    ///< With ESPWIFI_FAILED: network not found
 static std::atomic<int64_t>  s_scan_started_ms{0};
 static std::atomic<uint32_t> s_change_count{0};
 static char                  s_target_ssid[ESPWIFI_SSID_LEN];
@@ -56,6 +58,17 @@ static void try_start_scan()
     if (s_scan_wanted && esp_wifi_scan_start(NULL, false) == ESP_OK)
     {
         s_scan_wanted = false;
+    }
+}
+
+/// Go back to joining the network that a scan interrupted.
+static void resume_connection()
+{
+    if (s_resume_wanted.exchange(false) && !s_wifiConnected)
+    {
+        s_reconnect_times = 0;
+        s_state           = ESPWIFI_CONNECTING;
+        esp_wifi_connect();
     }
 }
 
@@ -93,6 +106,7 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
         if (s_state == ESPWIFI_CONNECTING)
         {
             s_wrong_password = is_password_failure(event->reason);
+            s_ap_missing     = event->reason == WIFI_REASON_NO_AP_FOUND;
             s_state          = ESPWIFI_FAILED;
         }
     }
@@ -129,6 +143,7 @@ static void wifi_event_scan_done_handler(void* arg, esp_event_base_t event_base,
     }
     ESP_LOGI(TAG, "Scan found %d access points, %d networks", count, s_network_count);
     s_scanning = false;
+    resume_connection();
     s_change_count++;
 }
 
@@ -191,8 +206,9 @@ static void start_connection(const char* ssid, const char* password)
         wifi_config.sta.threshold.authmode = WIFI_AUTH_WEP;
     }
 
-    s_scan_wanted = false;
-    s_scanning    = false;
+    s_scan_wanted   = false;
+    s_resume_wanted = false;
+    s_scanning      = false;
     esp_wifi_scan_stop();
     esp_wifi_disconnect();
 
@@ -472,8 +488,9 @@ void espwifi_scan(void)
     s_scan_wanted     = true;
     if (!s_wifiConnected)
     {
-        // A connection attempt keeps the radio busy, so give it up. If one was running the scan
-        // starts from the disconnect event instead of right here.
+        // A connection attempt keeps the radio busy, so it is put off until the scan is done. If
+        // one was running the scan starts from the disconnect event instead of right here.
+        s_resume_wanted   = s_resume_wanted || s_state == ESPWIFI_CONNECTING;
         s_reconnect_times = MAX_RECONNECT_TIMES;
         s_state           = ESPWIFI_IDLE;
         esp_wifi_disconnect();
@@ -487,6 +504,15 @@ int espwifi_get_networks(espwifi_network_t* networks, int max)
     std::lock_guard<std::mutex> lock(s_mutex);
     const int                   count = s_network_count < max ? s_network_count : max;
     memcpy(networks, s_networks, count * sizeof(espwifi_network_t));
+
+    // The stored network stops counting as saved once it was in range and still could not be
+    // joined, so that the password gets asked for again.
+    const bool refused =
+        s_state == ESPWIFI_FAILED && !s_ap_missing && s_ssid.get() == s_target_ssid;
+    for (int i = 0; i < count; i++)
+    {
+        networks[i].saved = !refused && s_ssid.get() == networks[i].ssid;
+    }
     return count;
 }
 
@@ -495,6 +521,11 @@ void espwifi_connect(const char* ssid, const char* password)
     s_ssid.set(std::string(ssid));
     s_password.set(params::password(password));
     start_connection(ssid, password);
+}
+
+void espwifi_reconnect(void)
+{
+    start_connection(s_ssid.get().c_str(), s_password.get().c_str());
 }
 
 void espwifi_get_status(espwifi_status_t* status)
@@ -513,6 +544,7 @@ uint32_t espwifi_change_count(void)
         // The scan never started or never finished; stop reporting it as running.
         s_scan_wanted = false;
         s_scanning    = false;
+        resume_connection();
         s_change_count++;
     }
     return s_change_count;

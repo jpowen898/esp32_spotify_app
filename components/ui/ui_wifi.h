@@ -24,13 +24,14 @@ extern "C"
         const char* ssid;
         bool        secured;   ///< Needs a password
         bool        connected; ///< The network the knob is on
+        bool        known;     ///< Its password is stored, so it is joined without asking
     } ui_wifi_network_t;
 
     /// Called from LVGL event handlers, so they must not block or take the LVGL lock.
     typedef struct
     {
         void (*scan)(void); ///< The list was opened or a new scan was asked for
-        /// A network was chosen; password is "" for an open network
+        /// A network was chosen. password is "" for an open network, NULL for the stored one.
         void (*connect)(const char* ssid, const char* password);
     } ui_wifi_callbacks_t;
 

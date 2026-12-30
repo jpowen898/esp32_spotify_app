@@ -201,6 +201,7 @@ static void show_wifi_state()
         rows[i].ssid      = networks[i].ssid;
         rows[i].secured   = networks[i].secured;
         rows[i].connected = status.state == ESPWIFI_CONNECTED && ssid == networks[i].ssid;
+        rows[i].known     = networks[i].saved;
     }
     ui_wifi_set_networks(rows, count, status.scanning);
 }
@@ -301,7 +302,10 @@ static void ui_play_on_tv_cb(void)
 
 static void ui_wifi_connect_cb(const char* ssid, const char* password)
 {
-    espwifi_connect(ssid, password);
+    if (password == NULL)
+        espwifi_reconnect();
+    else
+        espwifi_connect(ssid, password);
 }
 
 static void ui_select_account_cb(int slot)

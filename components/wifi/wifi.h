@@ -22,6 +22,7 @@ typedef struct
     char   ssid[ESPWIFI_SSID_LEN];
     int8_t rssi;
     bool   secured; ///< Needs a password
+    bool   saved;   ///< The network in the params, joinable with espwifi_reconnect()
 } espwifi_network_t;
 
 typedef enum
@@ -44,7 +45,7 @@ void espwifi_Init(void);
 bool is_wifi_connected();
 int  get_wifi_rssi();
 
-/** Start a scan for nearby networks. A connection attempt in progress is given up for it. */
+/** Start a scan for nearby networks. A connection attempt in progress waits for it. */
 void espwifi_scan(void);
 
 /** Copy the networks found by the last scan, strongest first. Returns how many were copied. */
@@ -52,6 +53,9 @@ int espwifi_get_networks(espwifi_network_t* networks, int max);
 
 /** Store a network in the params and join it. An empty password means an open network. */
 void espwifi_connect(const char* ssid, const char* password);
+
+/** Join the network stored in the params again. */
+void espwifi_reconnect(void);
 
 void espwifi_get_status(espwifi_status_t* status);
 
