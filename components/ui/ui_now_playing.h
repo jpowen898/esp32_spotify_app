@@ -1,10 +1,11 @@
 /**
  * @file ui_now_playing.h
- * @brief Look of the Now Playing screen over album art
+ * @brief Look and touch behaviour of the Now Playing screen
  *
  * Restyles the generated Now Playing screen so its text and controls stay readable over any album
  * cover: a shade over the lower part of the art, white text, and dark backings behind the
- * buttons. Plain LVGL with no knowledge of Spotify. Call with the LVGL lock held.
+ * buttons. A tap on the Wi-Fi icon opens the Wi-Fi settings. Plain LVGL with no knowledge of
+ * Spotify. Call with the LVGL lock held.
  */
 
 #ifndef UI_NOW_PLAYING_H
@@ -17,7 +18,7 @@ extern "C"
 {
 #endif
 
-    /** Restyle the Now Playing screen. Call once, after ui_init() and ui_devices_init(). */
+    /** Restyle the Now Playing screen. Call once, after ui_init(), ui_devices_init() and ui_wifi_init(). */
     void ui_now_playing_init(void);
 
 #ifdef __cplusplus

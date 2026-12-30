@@ -100,7 +100,8 @@ These are set up with three params, followed by a `reboot`:
 The Settings screen has two entries:
 
 - **Wi-Fi**: lists the networks in range. Tap one and type its password on the on-screen keyboard to join it. The choice is stored in the
-  `wifi_ssid` and `wifi_password` params and used again at the next start.
+  `wifi_ssid` and `wifi_password` params and used again at the next start. The Wi-Fi icon at the top of the Now Playing screen opens the same
+  list, and its back arrow then returns to Now Playing.
 - **Accounts**: lists the Spotify accounts linked to the knob, up to four. Tap an account to switch to it, hold it to remove it, and tap
   `Add account` to link another one.
 

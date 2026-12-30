@@ -11,6 +11,7 @@
 
 #include "ui_now_playing.h"
 #include "ui.h"
+#include "ui_wifi.h"
 
 #define SCREEN_SIZE 360
 #define DIM_OPA 56           ///< Whole cover: tames white covers, keeps the art vivid
@@ -20,6 +21,7 @@
 #define CONTROL_BG 0x000000
 #define CONTROL_OPA 180 ///< Buttons: enough to read their icons over a light cover
 #define TOP_CONTROL_PAD 5
+#define WIFI_EXT_CLICK 5 ///< Brings the Wi-Fi disc's touch area to the 50 px of the back button
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
 
@@ -102,6 +104,25 @@ static void style_top_control(lv_obj_t* control)
     lv_obj_set_style_radius(control, LV_RADIUS_CIRCLE, LV_PART_MAIN | LV_STATE_DEFAULT);
 }
 
+static void wifi_clicked(lv_event_t* e)
+{
+    (void) e;
+    ui_wifi_open(ui_Now_Playing_Screen);
+}
+
+/// A tap on the Wi-Fi icon opens the Wi-Fi settings. The icon is raised above the arc, and hit
+/// tested as a whole disc rather than by its transparent pixels.
+static void make_wifi_tappable(void)
+{
+    lv_obj_move_foreground(ui_Wifi_Indicator);
+    lv_obj_clear_flag(ui_Wifi_Indicator, LV_OBJ_FLAG_ADV_HITTEST);
+    lv_obj_add_flag(ui_Wifi_Indicator, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_set_ext_click_area(ui_Wifi_Indicator, WIFI_EXT_CLICK);
+    lv_obj_set_style_bg_color(ui_Wifi_Indicator, lv_color_white(), LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_set_style_bg_opa(ui_Wifi_Indicator, LV_OPA_COVER, LV_PART_MAIN | LV_STATE_PRESSED);
+    lv_obj_add_event_cb(ui_Wifi_Indicator, wifi_clicked, LV_EVENT_CLICKED, NULL);
+}
+
 void ui_now_playing_init(void)
 {
     // Hidden until a cover arrives, so the screen starts with the same look it has without art.
@@ -125,4 +146,5 @@ void ui_now_playing_init(void)
     lv_obj_set_size(ui_Now_Playing_Back_Btn, 40 + 2 * TOP_CONTROL_PAD, 40 + 2 * TOP_CONTROL_PAD);
     style_top_control(ui_Wifi_Indicator);
     lv_obj_set_style_pad_all(ui_Wifi_Indicator, TOP_CONTROL_PAD, LV_PART_MAIN | LV_STATE_DEFAULT);
+    make_wifi_tappable();
 }
