@@ -3,8 +3,8 @@
  * @brief Battery level and power source of the knob
  *
  * The board divides its supply rail by two onto GPIO 1 (BATT_ADC, ADC1 channel 0). On battery
- * that rail is the cell voltage; on USB it is the USB supply, which reads above any Li-ion cell,
- * so a high reading means USB power and the cell level is unknown. No charger status reaches the
+ * that rail is the cell voltage; on USB it is the USB supply after a diode, about 4.33 V, a little
+ * above a full cell, so a reading above that means USB power and the cell level is unknown. No charger status reaches the
  * ESP32-S3. main.cpp calls battery_sample() every few seconds and shows the result.
  */
 

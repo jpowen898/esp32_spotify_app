@@ -22,13 +22,16 @@ namespace
 constexpr adc_unit_t    BATTERY_ADC_UNIT    = ADC_UNIT_1;
 constexpr adc_channel_t BATTERY_ADC_CHANNEL = ADC_CHANNEL_0; // GPIO 1
 constexpr adc_atten_t   BATTERY_ADC_ATTEN   = ADC_ATTEN_DB_12;
-constexpr int           RAIL_DIVIDER        = 2;    // 10k over 10k
-constexpr int           BURST               = 16;   // Conversions averaged per sample
-constexpr int           SMOOTHING           = 4;    // Each sample moves the average 1/SMOOTHING
-constexpr int           JUMP_MV             = 300;  // A change this big restarts the average
-constexpr int           USB_MIN_MV          = 4450; // Above a full cell (4.2 V): USB power
-constexpr int           USB_HYST_MV         = 100;  // USB ends only below USB_MIN_MV - USB_HYST_MV
-constexpr int           MAX_FAILED = 3; // Failed bursts in a row before the state turns unknown
+constexpr int           RAIL_DIVIDER        = 2;   // 10k over 10k
+constexpr int           BURST               = 16;  // Conversions averaged per sample
+constexpr int           SMOOTHING           = 4;   // Each sample moves the average 1/SMOOTHING
+constexpr int           JUMP_MV             = 300; // A change this big restarts the average
+// USB reaches the rail through a diode at about 4.33 V, little above a full cell (4.2 V). The
+// threshold sits between them and leans towards "battery": a missed USB shows a full battery,
+// which is better than a charging symbol on battery.
+constexpr int USB_MIN_MV  = 4300;
+constexpr int USB_HYST_MV = 50; // USB ends only below USB_MIN_MV - USB_HYST_MV
+constexpr int MAX_FAILED  = 3;  // Failed bursts in a row before the state turns unknown
 
 const char* TAG = "battery";
 

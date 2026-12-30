@@ -99,7 +99,8 @@ These are set up with three params, followed by a `reboot`:
 
 A small icon at the top of the screen shows the battery level, red below 10%. On USB it shows a charging symbol instead: the board measures
 its supply rail (GPIO 1, through a 10k/10k divider), which on USB is the USB supply, so the cell level cannot be read and the board does not
-report whether the cell is charging. The level is sampled every 10 seconds, smoothed, and estimated from a typical Li-ion voltage curve.
+report whether the cell is charging. USB arrives through a diode at about 4.33 V, only a little above a full cell, so when the reading is in
+doubt the icon shows a full battery rather than the charging symbol. The level is sampled every 10 seconds, smoothed, and estimated from a typical Li-ion voltage curve.
 
 The knob's buzz comes from its vibration motor (a DRV2605 driver on the touch I2C bus). With `param set volume_buzz 1` and a `reboot`, each
 volume step on the Now Playing screen ticks, and a step on a device without volume control buzzes. It is off by default. The motor runs with
