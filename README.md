@@ -118,8 +118,8 @@ A mesh network has several access points with one name. The knob joins the stron
   5 dB drop starts a check at once. The 10 dB margin keeps it from moving back and forth between two access points.
 
 If the network cannot be joined at all, for example while the router restarts, the knob tries again every minute. A password just typed on
-the screen is reported as wrong after two retries instead. A guard also checks every 30 seconds: if the knob is offline and nothing has
-happened for 30 seconds, it joins the network again and logs `Guard: offline with nothing in progress`.
+the screen is reported as wrong after two retries, and stays shown between those minute retries. A guard also checks every 30 seconds: if
+the knob is offline and nothing has happened for 90 seconds, it joins the network again and logs `Guard: offline with nothing in progress`.
 
 This works without 802.11k/v support in the network. Set `roam_rssi` with `param set -- roam_rssi -75` (the `--` lets the value start with
 `-`), then `reboot`. The `wifi` console command shows what the knob sees and starts a check by hand.

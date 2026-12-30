@@ -44,8 +44,9 @@ static bool                     s_wifiConnected = false;
 #define RETRY_SLOW_MS (60000)
 #define RETRY_SOON_MS (5000)
 #define GUARD_PERIOD_MS (30000)
-// No attempt, scan or move goes this long without a station event.
-#define GUARD_QUIET_MS (30000)
+// No attempt, scan or move goes this long without a station event; three handshake timeouts or
+// a slow DHCP answer stay well under it.
+#define GUARD_QUIET_MS (90000)
 
 // Requests from other tasks, handled on the default event loop with the station events so that
 // they never interleave with roaming.
@@ -226,10 +227,8 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
             s_wrong_password = is_password_failure(event->reason);
             s_ap_missing     = event->reason == WIFI_REASON_NO_AP_FOUND;
             s_state          = ESPWIFI_FAILED;
-            if (!password_refused())
-            {
-                schedule_retry(RETRY_SLOW_MS);
-            }
+            // Even after a refused new password, which one handshake timeout can fake.
+            schedule_retry(RETRY_SLOW_MS);
         }
     }
     s_change_count++;
@@ -299,14 +298,16 @@ static void ip_event_got_ip_handler(void* arg, esp_event_base_t event_base, int3
     ip_event_got_ip_t* event = (ip_event_got_ip_t*) event_data;
     ESP_LOGI(TAG, "STA_GOT_IP:" IPSTR, IP2STR(&event->ip_info.ip));
     vTaskDelay(500 / portTICK_PERIOD_MS);
-    s_wifiConnected = true;
-
     wifi_ap_record_t ap;
-    if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
+    if (esp_wifi_sta_get_ap_info(&ap) != ESP_OK)
     {
-        set_target_ssid((const char*) ap.ssid);
-        s_rssi = ap.rssi;
+        // The address came after the link dropped; the disconnect already handled that.
+        ESP_LOGW(TAG, "Address arrived without a link, ignored");
+        return;
     }
+    s_wifiConnected = true;
+    set_target_ssid((const char*) ap.ssid);
+    s_rssi            = ap.rssi;
     s_state           = ESPWIFI_CONNECTED;
     s_new_credentials = false;
     roam_on_connected();
@@ -335,7 +336,7 @@ static void request_handler(void* arg, esp_event_base_t event_base, int32_t even
             // A scan or a move brings the connection back by itself; look again in a while.
             schedule_retry(RETRY_SOON_MS);
         }
-        else if (s_state == ESPWIFI_FAILED && !password_refused())
+        else if (s_state == ESPWIFI_FAILED)
         {
             // Start over from the params, as the last start may not have set the config.
             ESP_LOGI(TAG, "Trying the network again");
@@ -348,12 +349,14 @@ static void request_handler(void* arg, esp_event_base_t event_base, int32_t even
     }
     else if (event_id == ESPWIFI_EVENT_GUARD)
     {
-        // Invariant: while offline with a network to join, other than after a refused new
-        // password, a station event or the retry timer is always on its way. When neither is,
-        // whichever path lost them, the guard starts joining again.
-        const int64_t quiet_ms = esp_timer_get_time() / 1000 - s_activity_ms;
-        if (!s_wifiConnected && quiet_ms >= GUARD_QUIET_MS && !esp_timer_is_active(s_retry_timer) &&
-            !password_refused() && !s_ssid.get().empty())
+        // Invariant: while offline with a network to join, a station event or the retry timer is
+        // always on its way. When neither is, whichever path lost them, the guard starts joining
+        // again. A link the driver has no access point for counts as offline.
+        wifi_ap_record_t ap;
+        const bool       online   = s_wifiConnected && esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        const int64_t    quiet_ms = esp_timer_get_time() / 1000 - s_activity_ms;
+        if (!online && quiet_ms >= GUARD_QUIET_MS && !esp_timer_is_active(s_retry_timer) &&
+            !s_ssid.get().empty())
         {
             ESP_LOGW(TAG, "Guard: offline with nothing in progress for %lld s, joining again",
                      (long long) (quiet_ms / 1000));
