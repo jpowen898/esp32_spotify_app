@@ -143,6 +143,22 @@ static void add_songs(int count, bool more)
 }
 
 static int s_load_more_calls;
+static int s_played = -1;
+
+static void note_played(int row)
+{
+    s_played = row;
+}
+
+/// Tap song row and check that the song it plays is that row. Returns the number of failures.
+static int check_tap(int rows, int row)
+{
+    s_played = -1;
+    if (ui_songs_tap(row) && s_played == row)
+        return 0;
+    fprintf(stderr, "%d rows: tapping row %d played %d\n", rows, row, s_played);
+    return 1;
+}
 static int s_visible_first = -1;
 static int s_visible_last  = -1;
 
@@ -201,6 +217,7 @@ static int check_long_list(int rows)
         failures++;
     }
     failures += check_title(rows, rows - 1);
+    failures += check_tap(rows, rows - 1);
     return failures;
 }
 
@@ -220,6 +237,7 @@ static int check_back_to_top(int rows)
     }
     failures += check_title(rows, 0);
     failures += check_title(rows, 5);
+    failures += check_tap(rows, 5);
     s_numbered_songs = false;
     return failures;
 }
@@ -286,6 +304,7 @@ int main(int argc, char** argv)
     ui_volume_init(&volume_callbacks);
     const ui_playlists_callbacks_t playlist_callbacks = {.load_more     = count_load_more,
                                                          .visible_songs = note_visible_songs,
+                                                         .play_song     = note_played,
                                                          .get_song      = sample_song,
                                                          .get_thumb     = sample_thumb};
     ui_playlists_init(&playlist_callbacks);

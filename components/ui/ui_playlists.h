@@ -85,6 +85,9 @@ extern "C"
      */
     void ui_songs_set_thumb(int row, const lv_img_dsc_t* img);
 
+    /** Tap song row as a finger would. Returns false when that row is not on screen. */
+    bool ui_songs_tap(int row);
+
     /** The title song row shows, or NULL when that row is not on screen. For tests. */
     const char* ui_songs_title(int row);
 

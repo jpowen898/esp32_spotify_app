@@ -498,6 +498,15 @@ void ui_songs_set_thumb(int row, const lv_img_dsc_t* img)
         set_thumb_src(slot->thumb, img);
 }
 
+bool ui_songs_tap(int row)
+{
+    const song_slot_t* slot = &s_slots[(row < 0 ? 0 : row) % SONG_POOL_ROWS];
+    if (row < 0 || row >= s_song_count || slot->index != row)
+        return false;
+    lv_event_send(slot->row, LV_EVENT_CLICKED, NULL);
+    return true;
+}
+
 const char* ui_songs_title(int row)
 {
     const song_slot_t* slot = &s_slots[(row < 0 ? 0 : row) % SONG_POOL_ROWS];

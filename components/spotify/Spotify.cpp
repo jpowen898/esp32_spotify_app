@@ -1967,7 +1967,7 @@ void Spotify::printPlaylists()
 void Spotify::printSongs()
 {
     ui_lvgl_lock(-1);
-    printf("Open playlist %s: %d songs loaded, %d rows on screen, next offset %d, %s\n",
+    printf("Open playlist %s: %d songs loaded, %d in the list, next offset %d, %s\n",
            m_openPlaylistId.c_str(), static_cast<int>(m_songs.size()), ui_songs_count(),
            m_songsNextOffset, m_songsMore ? "more to load" : "all loaded");
     // The first and last songs only: printing thousands would hold the UI lock for seconds.
