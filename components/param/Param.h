@@ -148,11 +148,12 @@ template <> inline esp_err_t params::Param<bool>::setFromString(const std::strin
     }
     else
     {
-        int ret = sscanf(value.c_str(), "%d", (int*) &m_param);
-        if (ret != 1)
+        int number = 0;
+        if (sscanf(value.c_str(), "%d", &number) != 1)
         {
             return ESP_ERR_INVALID_ARG; // Error converting to string
         }
+        m_param = number != 0;
     }
     return save();
 }

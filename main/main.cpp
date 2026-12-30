@@ -20,6 +20,7 @@
 #include "user_encoder_bsp.h"
 #include "ui.h"
 #include "ui_accounts.h"
+#include "ui_battery.h"
 #include "ui_devices.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
@@ -28,6 +29,8 @@
 #include "ParamMgr.h"
 #include "ConsoleCommands.h"
 #include "wifi.h"
+#include "battery.h"
+#include "haptic.h"
 #include <Spotify.hpp>
 #include <CastVolume.hpp>
 #include <atomic>
@@ -50,6 +53,7 @@ const size_t ARC_MAX_VAL       = 1000;
 static bool  arc_being_touched = false;
 
 const int64_t               VOLUME_OVERLAY_MS = 5000; ///< How long it outlives a volume change
+const uint32_t              BATTERY_SAMPLE_MS = 10000;
 static std::atomic<int64_t> volume_overlay_until_ms{0};
 static int volume_from_arc = -1; ///< Level dragged on the arc and not yet sent (LVGL lock)
 
@@ -276,6 +280,13 @@ static void show_accounts()
         ui_accounts_link_finished();
 }
 
+/// LVGL timer: samples the battery slowly and updates its icon.
+static void battery_timer_cb(lv_timer_t* timer)
+{
+    const battery_state_t battery = battery_sample();
+    ui_battery_set(battery.percent, battery.source == BATTERY_SOURCE_USB);
+}
+
 /// LVGL timer, so it runs with the LVGL lock held and also before Wi-Fi is up: applies encoder
 /// scrolling and keeps the settings screens current.
 static void ui_poll_timer_cb(lv_timer_t* timer)
@@ -435,6 +446,12 @@ static void ui_arc_cb(lv_event_t* e)
     }
 }
 
+/// The device in use has no volume control and the knob drives no Cast receiver.
+static bool volume_unsupported()
+{
+    return sp.knobVolume() < 0 && !CastVolume::getInstance().isConfigured();
+}
+
 static void user_encoder_loop_task(void* arg)
 {
     while (1)
@@ -451,8 +468,10 @@ static void user_encoder_loop_task(void* arg)
             // change volume only on Now Playing screen
             if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
             {
-                if (sp.changeVolume(-2))
+                const bool changed = sp.changeVolume(-2);
+                if (changed)
                     extend_volume_overlay();
+                haptic_volume_feedback(changed, !changed && volume_unsupported());
             }
             else if (is_list_screen(act_scr))
             {
@@ -466,8 +485,10 @@ static void user_encoder_loop_task(void* arg)
             // change volume only on Now Playing screen
             if (is_wifi_connected() && (act_scr == ui_Now_Playing_Screen))
             {
-                if (sp.changeVolume(2))
+                const bool changed = sp.changeVolume(2);
+                if (changed)
                     extend_volume_overlay();
+                haptic_volume_feedback(changed, !changed && volume_unsupported());
             }
             else if (is_list_screen(act_scr))
             {
@@ -480,6 +501,8 @@ static void user_encoder_loop_task(void* arg)
 extern "C" void app_main(void)
 {
     ConsoleCommandsInit();
+    battery_init();
+    haptic_init();
     espwifi_Init();
     CastVolume::getInstance().start();
     ESP_LOGI(TAG, "Starting Spotify App\n");
@@ -527,6 +550,8 @@ extern "C" void app_main(void)
     };
     ui_volume_init(&volume_callbacks);
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
+    ui_battery_init();
+    lv_timer_ready(lv_timer_create(battery_timer_cb, BATTERY_SAMPLE_MS, NULL));
 
     // adjust all scrollable containers to start at top
     lv_obj_scroll_by(ui_Playlists_Container, 0, -100, LV_ANIM_OFF);
