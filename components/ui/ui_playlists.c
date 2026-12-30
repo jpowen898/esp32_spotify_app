@@ -287,6 +287,11 @@ static void check_songs_window(bool ask_more)
         if (slot->index != index)
             bind_slot(slot, index);
     }
+    // From row positions rather than object coordinates, which lag until the next layout pass.
+    // An empty list asks too: after a page of only removed tracks it cannot scroll to ask.
+    if (ask_more && s_more && !s_more_asked &&
+        song_row_y(s_song_count) - view_bottom < LOAD_AHEAD_PX)
+        s_more_asked = s_callbacks.load_more && s_callbacks.load_more();
     if (s_song_count == 0)
         return;
 
@@ -299,11 +304,6 @@ static void check_songs_window(bool ask_more)
         s_visible_last  = last;
         s_callbacks.visible_songs(first, last);
     }
-
-    // From row positions rather than object coordinates, which lag until the next layout pass.
-    if (ask_more && s_more && !s_more_asked &&
-        song_row_y(s_song_count) - view_bottom < LOAD_AHEAD_PX)
-        s_more_asked = s_callbacks.load_more && s_callbacks.load_more();
 }
 
 static void songs_scrolled(lv_event_t* e)

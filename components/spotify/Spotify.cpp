@@ -1912,8 +1912,7 @@ void Spotify::fetchSongsPage(uint32_t generation)
         }
     }
     auto next = resp->find("next");
-    bool more = m_openPlaylistId != RECENTLY_PLAYED_ID && count > 0 && next != resp->end() &&
-                next->is_string();
+    bool more = id != RECENTLY_PLAYED_ID && count > 0 && next != resp->end() && next->is_string();
     const bool limited =
         loaded + songs.size() >= MAX_SONGS && (more || loaded + songs.size() > MAX_SONGS);
     if (limited)
@@ -1923,7 +1922,6 @@ void Spotify::fetchSongsPage(uint32_t generation)
         more = false;
     }
 
-    // A few rows per lock, so the screen keeps drawing and scrolling while a page goes in.
     // Only the rows on screen exist, so a whole page goes in under one hold of the lock.
     ui_lvgl_lock(-1);
     const int64_t start = esp_timer_get_time();
@@ -1954,8 +1952,6 @@ void Spotify::fetchSongsPage(uint32_t generation)
     ui_songs_append(added, m_songsMore);
     if (limited || full)
         ui_songs_set_limited(m_songs.size());
-    if (added == 0 && m_songsMore) // a page of only removed tracks: the list cannot scroll to ask
-        loadMoreSongs();
     const int     total  = m_songs.size();
     const int64_t heldUs = esp_timer_get_time() - start;
     ui_lvgl_unlock();

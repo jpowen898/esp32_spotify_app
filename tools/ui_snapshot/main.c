@@ -193,10 +193,22 @@ static int check_short_after_long(void)
     ui_songs_clear("Short");
     s_load_more_calls = 0;
     add_songs(3, true);
-    if (s_load_more_calls == 1)
-        return 0;
-    fprintf(stderr, "3 rows after 1000: load_more called %d times\n", s_load_more_calls);
-    return 1;
+    int failures = 0;
+    if (s_load_more_calls != 1)
+    {
+        fprintf(stderr, "3 rows after 1000: load_more called %d times\n", s_load_more_calls);
+        failures++;
+    }
+    // A page of only removed tracks: the empty list still asks for the next one, once.
+    ui_songs_clear("Removed");
+    s_load_more_calls = 0;
+    add_songs(0, true);
+    if (s_load_more_calls != 1)
+    {
+        fprintf(stderr, "empty page: load_more called %d times\n", s_load_more_calls);
+        failures++;
+    }
+    return failures;
 }
 
 /// Tap song row and check that the song it plays is that row. Returns the number of failures.
