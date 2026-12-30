@@ -244,7 +244,7 @@ I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
   - Reload the playlists `spotify getPlaylists`, and list them as the Playlists screen orders them `spotify playlists`
   - Open playlist row `n` as if it were tapped `spotify openPlaylist <n>`, load its next page of songs `spotify moreSongs`, or scroll its song
     list by `n` rows as the knob would `spotify scrollSongs <n>` (scroll up with `spotify scrollSongs -- -<n>`). `spotify songs` lists the loaded songs
-    and the thumbnail cache. An open playlist shows at most its first 1000 songs.
+    and the thumbnail cache. An open playlist loads at most its first 5000 songs.
   - Press the playlist screen's Play or Shuffle button `spotify playPlaylist`, `spotify shufflePlaylist`, or tap song row `n` of the open
     playlist `spotify playSong <n>`. Songs play in their playlist, by position; Recently Played, which has no playlist, plays as a list of
     tracks.
