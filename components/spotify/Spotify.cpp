@@ -59,12 +59,13 @@ const uint32_t STATUS_HOLD_MS           = 6000; ///< How long a failure stays on
 const char*    LINK_PROMPT              = "Scan with a phone on this Wi-Fi";
 const char*    LIKED_SONGS_ID           = "spotify:collection:liked";
 const char*    RECENTLY_PLAYED_ID       = "spotify:collection:recently_played";
-const int      PLAYLISTS_PAGE           = 50; ///< The most me/playlists returns at once
-const int      SONGS_PAGE               = 20; ///< Songs per page of an open playlist
-const size_t   ROWS_PER_LOCK            = 3;  ///< Song rows added per hold of the UI lock
-const int      PLAY_LIST_MAX            = 50; ///< Tracks sent when a list has no context
-const int      QUEUE_ALL_MAX            = 20; ///< Songs the queue button adds
-const int      RECENT_TRACKS            = 50; ///< The most recently-played returns
+const int      PLAYLISTS_PAGE           = 50;   ///< The most me/playlists returns at once
+const int      SONGS_PAGE               = 20;   ///< Songs per page of an open playlist
+const size_t   ROWS_PER_LOCK            = 3;    ///< Song rows added per hold of the UI lock
+const int      PLAY_LIST_MAX            = 50;   ///< Tracks sent when a list has no context
+const int      QUEUE_ALL_MAX            = 20;   ///< Songs the queue button adds
+const size_t   MAX_SONGS                = 1000; ///< Song rows an open playlist shows at most
+const int      RECENT_TRACKS            = 50;   ///< The most recently-played returns
 // Only the fields a song row needs: a page of 20 playlist items shrinks from ~70 KB to ~11 KB.
 const char* SONG_FIELDS =
     "next,items(item(name,uri,artists(name),album(images),show(name),images))";
@@ -1750,9 +1751,17 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
             thumbnails.push_back(trackThumbnailUrl(*track));
         }
     }
-    auto       next = resp->find("next");
-    const bool more = m_openPlaylistId != RECENTLY_PLAYED_ID && count > 0 && next != resp->end() &&
-                      next->is_string();
+    auto next = resp->find("next");
+    bool more = m_openPlaylistId != RECENTLY_PLAYED_ID && count > 0 && next != resp->end() &&
+                next->is_string();
+    const bool limited = m_songs.size() + songs.size() >= MAX_SONGS &&
+                         (more || m_songs.size() + songs.size() > MAX_SONGS);
+    if (limited)
+    {
+        songs.resize(MAX_SONGS - std::min(MAX_SONGS, m_songs.size()));
+        thumbnails.resize(songs.size());
+        more = false;
+    }
 
     // A few rows per lock, so the screen keeps drawing and scrolling while a page goes in.
     int64_t longestUs = 0;
@@ -1782,7 +1791,11 @@ void Spotify::fetchSongsPage(const std::string& id, int offset, uint32_t generat
             m_songsMore       = more;
         }
         if (last)
+        {
             ui_songs_append(rows.data(), rows.size(), more);
+            if (limited)
+                ui_songs_set_limited(MAX_SONGS);
+        }
         else
             ui_songs_add_rows(rows.data(), rows.size());
         if (last && songs.empty() && more)

@@ -115,9 +115,60 @@ static void add_songs(int count, bool more)
         {"Breathe", "Telepopmusik"},
     };
     ui_song_row_t rows[64];
+    while (count > 64)
+    {
+        for (int i = 0; i < 64; i++)
+            rows[i] = songs[(ui_songs_count() + i) % (sizeof(songs) / sizeof(songs[0]))];
+        ui_songs_add_rows(rows, 64);
+        count -= 64;
+    }
     for (int i = 0; i < count; i++)
         rows[i] = songs[(ui_songs_count() + i) % (sizeof(songs) / sizeof(songs[0]))];
     ui_songs_append(rows, count, more);
+}
+
+static int s_load_more_calls;
+static int s_visible_last = -1;
+
+static void count_load_more(void)
+{
+    s_load_more_calls++;
+}
+
+static void note_visible_songs(int first, int last)
+{
+    (void) first;
+    s_visible_last = last;
+}
+
+/// Scroll a long song list to its end the way the knob does, and check that it gets there and
+/// asks for the next page. Returns the number of failed checks.
+static int check_long_list(int rows)
+{
+    int failures = 0;
+    ui_songs_clear("Liked Songs");
+    add_songs(rows, true);
+    lv_obj_update_layout(ui_Songs_Container);
+    s_load_more_calls = 0;
+    for (int step = 0; step < rows + 10; step++)
+        lv_obj_scroll_by_bounded(ui_Songs_Container, 0, -50, LV_ANIM_OFF);
+    if (lv_obj_get_scroll_bottom(ui_Songs_Container) != 0)
+    {
+        fprintf(stderr, "%d rows: %d px left below the end\n", rows,
+                (int) lv_obj_get_scroll_bottom(ui_Songs_Container));
+        failures++;
+    }
+    if (s_visible_last != rows - 1)
+    {
+        fprintf(stderr, "%d rows: last row on screen is %d\n", rows, s_visible_last);
+        failures++;
+    }
+    if (s_load_more_calls != 1)
+    {
+        fprintf(stderr, "%d rows: load_more called %d times\n", rows, s_load_more_calls);
+        failures++;
+    }
+    return failures;
 }
 
 /// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
@@ -180,7 +231,8 @@ int main(int argc, char** argv)
     ui_accounts_init(&account_callbacks);
     const ui_volume_callbacks_t volume_callbacks = {0};
     ui_volume_init(&volume_callbacks);
-    const ui_playlists_callbacks_t playlist_callbacks = {0};
+    const ui_playlists_callbacks_t playlist_callbacks = {.load_more     = count_load_more,
+                                                         .visible_songs = note_visible_songs};
     ui_playlists_init(&playlist_callbacks);
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
@@ -254,6 +306,10 @@ int main(int argc, char** argv)
     ui_songs_clear("Rock");
     ui_songs_set_failed();
     snapshot(ui_PlayList_Screen, "songs_failed");
+    int failures = check_long_list(1000);
+    snapshot(ui_PlayList_Screen, "songs_1000_end");
+    ui_songs_set_limited(1000);
+    snapshot(ui_PlayList_Screen, "songs_1000_limited");
 
     snapshot(ui_Devices_Screen, "devices_loading");
     const ui_device_row_t rows[] = {
@@ -316,5 +372,5 @@ int main(int argc, char** argv)
     snapshot(ui_Account_Link_Screen, "account_link_failed");
     ui_accounts_ask_remove(2, "Sam With A Long Display Name");
     snapshot(ui_Account_Remove_Screen, "account_remove");
-    return 0;
+    return failures == 0 ? 0 : 1;
 }

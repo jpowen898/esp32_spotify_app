@@ -368,6 +368,14 @@ void ui_songs_set_failed(void)
     set_footer(s_song_count == 0 ? "Could not load the songs" : "Could not load more songs");
 }
 
+void ui_songs_set_limited(int shown)
+{
+    static char text[48];
+    s_more = false;
+    lv_snprintf(text, sizeof(text), "First %d songs shown", shown);
+    set_footer(text);
+}
+
 int ui_songs_count(void)
 {
     return s_song_count;

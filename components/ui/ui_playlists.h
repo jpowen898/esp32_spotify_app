@@ -63,6 +63,9 @@ extern "C"
     /** Show that the songs could not be loaded, and stop asking for more. */
     void ui_songs_set_failed(void);
 
+    /** Show that the list stops at shown songs although the playlist has more. */
+    void ui_songs_set_limited(int shown);
+
     /** Number of song rows in the list. */
     int ui_songs_count(void);
 

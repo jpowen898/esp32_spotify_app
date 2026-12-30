@@ -20,7 +20,8 @@ cmake -S "$root/tools/ui_snapshot" -B "$build" -G Ninja > "$build.configure.log"
 cmake --build "$build" > "$build/build.log" 2>&1 || { tail -40 "$build/build.log" >&2; exit 1; }
 
 mkdir -p "$out"
-"$build/ui_snapshot" "$out"
+status=0
+"$build/ui_snapshot" "$out" || status=$?
 python3 - "$out" <<'PY'
 import pathlib, sys
 from PIL import Image
@@ -31,3 +32,4 @@ for ppm in sorted(pathlib.Path(sys.argv[1]).glob("*.ppm")):
     ppm.unlink()
     print(png)
 PY
+exit "$status"
