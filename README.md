@@ -76,6 +76,14 @@ user1_refresh = **************************************************
 ***************************************************************
 ```
 
+# Now Playing screen
+
+- The album cover fills the screen. It is dimmed a little, and shaded further from the song title down, so the text and buttons stay readable on
+  any cover.
+- A song title or artist list too long for the screen scrolls. Every artist of the track is listed.
+- The Wi-Fi icon at the top opens the Wi-Fi settings.
+- Touch or drag the ring at the edge of the screen to seek. Touches inside the ring, or in the gap at the bottom between its ends, do not seek.
+
 # Devices, Play on TV and Cast volume
 
 - **Devices**: tap the device name at the top of the Now Playing screen to list your Spotify Connect devices, then tap one to move playback to it.
@@ -112,7 +120,7 @@ The Settings screen has two entries:
 
 - **Wi-Fi**: lists the networks in range. Tap one and type its password on the on-screen keyboard to join it. The choice is stored in the
   `wifi_ssid` and `wifi_password` params and used again at the next start. The note above the list shows the signal of the access point in
-  use.
+  use. The Wi-Fi icon at the top of the Now Playing screen opens the same list, and its back arrow then returns to Now Playing.
 - **Accounts**: lists the Spotify accounts linked to the knob, up to four. Tap an account to switch to it, hold it to remove it, and tap
   `Add account` to link another one.
 

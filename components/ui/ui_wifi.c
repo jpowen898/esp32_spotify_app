@@ -42,6 +42,7 @@ static lv_obj_t*           s_keyboard;
 static char                s_ssids[MAX_ROWS][MAX_SSID_LEN + 1];
 static ui_wifi_network_t   s_networks[MAX_ROWS]; ///< Rows shown; ssid points into s_ssids
 static char                s_chosen_ssid[MAX_SSID_LEN + 1];
+static lv_obj_t*           s_back_screen; ///< Where Back on the network list goes
 
 // All four layouts share one control map: 10, 9 and 7 character keys, then the action row.
 static const lv_btnmatrix_ctrl_t s_key_ctrl[] = {
@@ -240,16 +241,13 @@ static void show_list(void)
 static void open_list(lv_event_t* e)
 {
     (void) e;
-    if (s_callbacks.scan)
-        s_callbacks.scan();
-    lv_obj_scroll_to_y(ui_Wifi_Container, 0, LV_ANIM_OFF);
-    show_list();
+    ui_wifi_open(ui_Settings_Screen);
 }
 
-static void back_to_settings(lv_event_t* e)
+static void back_clicked(lv_event_t* e)
 {
     (void) e;
-    ui_screen_show(ui_Settings_Screen);
+    ui_screen_show(s_back_screen);
 }
 
 static void rescan_clicked(lv_event_t* e)
@@ -365,14 +363,24 @@ static void build_password_screen(void)
 void ui_wifi_init(const ui_wifi_callbacks_t* callbacks)
 {
     s_callbacks      = *callbacks;
+    s_back_screen    = ui_Settings_Screen;
     s_settings_value = ui_settings_add_entry("Wi-Fi", open_list);
 
-    ui_list_create(&s_list, "Wi-Fi", back_to_settings);
+    ui_list_create(&s_list, "Wi-Fi", back_clicked);
     ui_Wifi_Screen    = s_list.screen;
     ui_Wifi_Container = s_list.container;
     build_password_screen();
     ui_wifi_set_status("Not connected", "Not connected");
     ui_wifi_set_networks(NULL, 0, true);
+}
+
+void ui_wifi_open(lv_obj_t* back_screen)
+{
+    s_back_screen = back_screen;
+    if (s_callbacks.scan)
+        s_callbacks.scan();
+    lv_obj_scroll_to_y(ui_Wifi_Container, 0, LV_ANIM_OFF);
+    show_list();
 }
 
 void ui_wifi_set_status(const char* summary, const char* detail)

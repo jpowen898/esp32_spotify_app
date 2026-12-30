@@ -42,6 +42,9 @@ extern "C"
     /** Build the Wi-Fi UI. Call once after ui_init(). */
     void ui_wifi_init(const ui_wifi_callbacks_t* callbacks);
 
+    /** Scan and open the network list, whose Back button then returns to back_screen. */
+    void ui_wifi_open(lv_obj_t* back_screen);
+
     /** Set the status line: summary on the Settings entry, detail on the Wi-Fi screen. */
     void ui_wifi_set_status(const char* summary, const char* detail);
 

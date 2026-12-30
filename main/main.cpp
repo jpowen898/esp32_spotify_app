@@ -22,6 +22,7 @@
 #include "ui_accounts.h"
 #include "ui_battery.h"
 #include "ui_devices.h"
+#include "ui_now_playing.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
 #include "display_init.h"
@@ -426,22 +427,30 @@ static void ui_arc_cb(lv_event_t* e)
     if (volume_touch)
         return;
 
-    int arc_value = lv_arc_get_value(ui_Now_Playing_Arc);
-    int position_ms =
-        (arc_value * sp.getCurrentlyPlayingInfo().currentTrack.duration_ms) / ARC_MAX_VAL;
+    int arc_value   = lv_arc_get_value(ui_Now_Playing_Arc);
+    int position_ms = static_cast<int>(
+        (int64_t) arc_value * sp.getCurrentlyPlayingInfo().currentTrack.duration_ms / ARC_MAX_VAL);
     // update time label while dragging
     std::string track_progress = ms_to_min_sec(position_ms);
     if (std::string(lv_label_get_text(ui_Song_Time_Played_Label)) != track_progress)
         lv_label_set_text(ui_Song_Time_Played_Label, track_progress.c_str());
 
+    // Seek only if the knob moved: LVGL starts a drag a few px further out than a touch reaches
+    // the ring, and a touch that never moved it would seek back to where the arc froze.
+    static bool arc_moved = false;
     if (code == LV_EVENT_PRESSED)
     {
         arc_being_touched = true;
+        arc_moved         = false;
     }
-    else if (code == LV_EVENT_RELEASED)
+    else if (code == LV_EVENT_VALUE_CHANGED)
     {
-        sp.seek(position_ms);
-
+        arc_moved = true;
+    }
+    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
+    {
+        if (code == LV_EVENT_RELEASED && arc_moved)
+            sp.seek(position_ms);
         arc_being_touched = false;
     }
 }
@@ -549,6 +558,7 @@ extern "C" void app_main(void)
         .dismissed  = ui_volume_dismissed_cb,
     };
     ui_volume_init(&volume_callbacks);
+    ui_now_playing_init();
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
     ui_battery_init();
     lv_timer_ready(lv_timer_create(battery_timer_cb, BATTERY_SAMPLE_MS, NULL));
@@ -566,6 +576,8 @@ extern "C" void app_main(void)
     lv_obj_add_event_cb(ui_Shuffle_Btn, ui_shuffle_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
     // initialize user encoder
     user_encoder_init();

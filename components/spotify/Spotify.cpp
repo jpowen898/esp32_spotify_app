@@ -12,9 +12,12 @@
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "ui_devices.h"
+#include "ui_now_playing.h"
 #include <ui.h>
 #include "esp_jpeg_dec.h"
 #include "png.h"
+
+static std::string shown_art_url; ///< Cover on the Now Playing screen; empty when none
 
 static lv_img_dsc_t album_image = {
     .header =
@@ -426,20 +429,31 @@ void Spotify::task()
 
                         if (resp->contains("item"))
                         {
+                            // The UI task reads the name and artist under the LVGL lock.
                             if ((*resp)["item"].contains("name"))
                             {
-                                m_currentlyPlayingInfo.currentTrack.name =
-                                    std::string((*resp)["item"]["name"]);
+                                std::string name = std::string((*resp)["item"]["name"]);
+                                ui_lvgl_lock(-1);
+                                m_currentlyPlayingInfo.currentTrack.name = std::move(name);
+                                ui_lvgl_unlock();
                             }
                             if ((*resp)["item"].contains("artists") &&
                                 (*resp)["item"]["artists"].is_array() &&
                                 !(*resp)["item"]["artists"].empty())
                             {
-                                if ((*resp)["item"]["artists"][0].contains("name"))
+                                std::string artists;
+                                for (const auto& artist : (*resp)["item"]["artists"])
                                 {
-                                    m_currentlyPlayingInfo.currentTrack.artist =
-                                        std::string((*resp)["item"]["artists"][0]["name"]);
+                                    auto name = artist.find("name");
+                                    if (name == artist.end() || !name->is_string())
+                                        continue;
+                                    if (!artists.empty())
+                                        artists += ", ";
+                                    artists += name->get<std::string>();
                                 }
+                                ui_lvgl_lock(-1);
+                                m_currentlyPlayingInfo.currentTrack.artist = std::move(artists);
+                                ui_lvgl_unlock();
                             }
                             if ((*resp)["item"].contains("album"))
                             {
@@ -857,25 +871,8 @@ void Spotify::task()
                                 m_currentlyPlayingInfo.album_art.width  = decoded_w;
                                 m_currentlyPlayingInfo.album_art.height = decoded_h;
 
-                                // Update album image structure for LVGL
-                                album_image.header.w = decoded_w;
-                                album_image.header.h = decoded_h;
-                                album_image.header.cf =
-                                    LV_IMG_CF_TRUE_COLOR; // RGB565 is considered true color in LVGL
-                                album_image.data =
-                                    (const uint8_t*) m_currentlyPlayingInfo.album_art.data->data();
-                                album_image.data_size =
-                                    m_currentlyPlayingInfo.album_art.data->size();
-
-                                // Calculate and set zoom to fit in 360x360 area
-                                float zoom = 256.0f * std::min(360.0f / (float) decoded_w,
-                                                               360.0f / (float) decoded_h);
-
-                                ui_lvgl_lock(-1);
-                                lv_img_set_src(ui_Album_Art_Image, &album_image);
-                                lv_img_set_zoom(ui_Album_Art_Image, static_cast<uint16_t>(zoom));
-                                lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
-                                ui_lvgl_unlock();
+                                shown_art_url.clear(); // fetched again on purpose: redraw it
+                                displayCurrentAlbumArt();
                             }
                             else
                             {
@@ -883,9 +880,8 @@ void Spotify::task()
                                 m_currentlyPlayingInfo.album_art.data = std::move(resp);
                             }
 
-                            ESP_LOGI(TAG, "Album art processed: %s len=%d  %dx%d",
+                            ESP_LOGI(TAG, "Album art processed: %s  %dx%d",
                                      m_currentlyPlayingInfo.album_art.url.c_str(),
-                                     m_currentlyPlayingInfo.album_art.data->size(),
                                      m_currentlyPlayingInfo.album_art.width,
                                      m_currentlyPlayingInfo.album_art.height);
                         }
@@ -1568,25 +1564,28 @@ void Spotify::displayCurrentAlbumArt()
         return;
     }
 
-    // Update album image structure for LVGL
-    album_image.header.w  = m_currentlyPlayingInfo.album_art.width;
-    album_image.header.h  = m_currentlyPlayingInfo.album_art.height;
-    album_image.header.cf = LV_IMG_CF_TRUE_COLOR; // RGB565 is considered true color in LVGL
-    album_image.data      = (const uint8_t*) m_currentlyPlayingInfo.album_art.data->data();
-    album_image.data_size = m_currentlyPlayingInfo.album_art.data->size();
+    // The screen keeps its own scaled copy, so the decoded cover is freed once it is shown, and a
+    // cover already on screen (the next track is from the same album) is not prepared again.
+    if (m_currentlyPlayingInfo.album_art.url != shown_art_url)
+    {
+        album_image.header.w  = m_currentlyPlayingInfo.album_art.width;
+        album_image.header.h  = m_currentlyPlayingInfo.album_art.height;
+        album_image.header.cf = LV_IMG_CF_TRUE_COLOR; // RGB565 is considered true color in LVGL
+        album_image.data      = (const uint8_t*) m_currentlyPlayingInfo.album_art.data->data();
+        album_image.data_size = m_currentlyPlayingInfo.album_art.data->size();
 
-    // Calculate and set zoom to fit in 360x360 area
-    float zoom = 256.0f * std::min(360.0f / (float) m_currentlyPlayingInfo.album_art.width,
-                                   360.0f / (float) m_currentlyPlayingInfo.album_art.height);
+        const int64_t start_us = esp_timer_get_time();
+        const bool    prepared = ui_now_playing_prepare_art(&album_image); // without the lock
+        ui_lvgl_lock(-1);
+        ui_now_playing_show_prepared_art();
+        ui_lvgl_unlock();
+        shown_art_url = prepared ? m_currentlyPlayingInfo.album_art.url : "";
 
-    ui_lvgl_lock(-1);
-    lv_img_set_src(ui_Album_Art_Image, &album_image);
-    lv_img_set_zoom(ui_Album_Art_Image, static_cast<uint16_t>(zoom));
-    lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
-    ui_lvgl_unlock();
-
-    ESP_LOGI(TAG, "Displayed album art: %dx%d, zoom=%.1f", m_currentlyPlayingInfo.album_art.width,
-             m_currentlyPlayingInfo.album_art.height, zoom / 256.0f);
+        ESP_LOGI(TAG, "Displayed album art: %dx%d in %lld ms",
+                 m_currentlyPlayingInfo.album_art.width, m_currentlyPlayingInfo.album_art.height,
+                 (esp_timer_get_time() - start_us) / 1000);
+    }
+    m_currentlyPlayingInfo.album_art.data.reset();
 }
 
 void Spotify::switchToNextAlbumArt()
@@ -1736,10 +1735,11 @@ void Spotify::finishLink(const std::string& code)
 }
 void Spotify::loadAccount()
 {
-    // Hidden first: the art's pixels are freed with the playing info below.
+    // The new account's cover replaces the old one when it arrives.
     ui_lvgl_lock(-1);
-    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+    ui_now_playing_hide_art();
     ui_lvgl_unlock();
+    shown_art_url.clear();
     m_nextAlbumArt.clear();
 
     m_userInfo             = UserInfo{};
