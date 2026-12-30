@@ -712,9 +712,9 @@ void Spotify::task()
 
                 case SpotifyActionType::AddToQueue:
                 {
-                    auto resp =
-                        m_spotifyClient.post("me/player/queue?uri=" + action->str_param, "", true);
-                    if (resp && resp->contains("error") == false)
+                    m_spotifyClient.post("me/player/queue?uri=" + action->str_param, "", true);
+                    const int code = m_spotifyClient.lastStatusCode(); // success has no body
+                    if (code >= 200 && code < 300)
                     {
                         ESP_LOGI(TAG, "Added to queue: %s", action->str_param.c_str());
                         m_queueStale = true; // one refresh after a run of additions
@@ -2075,12 +2075,14 @@ void Spotify::loadAccount()
     m_djMutedFrom  = -1; // restored, or given up, before the account changed
     m_djMutedDevice.clear();
 
-    m_userInfo             = UserInfo{};
-    m_playbackState        = PlaybackState{};
+    m_userInfo      = UserInfo{};
+    m_playbackState = PlaybackState{};
+    ui_lvgl_lock(-1); // the UI task reads the track while it holds the lock
     m_currentlyPlayingInfo = CurrentlyPlayingInfo{};
-    m_hasActiveDevice      = false;
-    m_tvActive             = false;
-    m_desiredVolume        = -1;
+    ui_lvgl_unlock();
+    m_hasActiveDevice = false;
+    m_tvActive        = false;
+    m_desiredVolume   = -1;
     m_queue.clear();
     m_activePlaylistId.clear();
     ui_lvgl_lock(-1);
