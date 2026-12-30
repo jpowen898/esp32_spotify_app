@@ -14,6 +14,7 @@ if [[ ! -f "$root/build/config/sdkconfig.h" ]]; then
     exit 1
 fi
 
+mkdir -p "$build"
 cmake -S "$root/tools/ui_snapshot" -B "$build" -G Ninja > "$build.configure.log" 2>&1 ||
     { cat "$build.configure.log" >&2; exit 1; }
 cmake --build "$build" > "$build/build.log" 2>&1 || { tail -40 "$build/build.log" >&2; exit 1; }

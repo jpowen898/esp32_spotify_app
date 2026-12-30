@@ -45,19 +45,24 @@ tools/console.py --wait 8 "spotify devices"
 tools/console.py --wait 30                   # watch the log
 ```
 
-| Command                                       | Use                                                     |
-| --------------------------------------------- | ------------------------------------------------------- |
-| `param list`, `param set <name> <value>`      | Settings; `reboot` afterwards, they are read at boot    |
-| `spotify status\|play\|pause\|next\|previous` | Playback                                                |
-| `spotify devices`                             | List Spotify Connect devices (`*` marks the active one) |
-| `spotify tv`                                  | Start playing on the TV, waking it if needed            |
-| `spotify transfer "<name or id>"`             | Move playback to a device                               |
-| `spotify users`                               | List the linked accounts (`*` marks the active one)     |
-| `spotify user <n>`, `spotify removeUser <n>`  | Switch to an account; forget one                        |
-| `spotify link`, `spotify linkStop`            | Serve the account link page (prints its address); stop  |
-| `cast status\|up\|down`                       | Cast volume link state; step one detent                 |
-| `heap`, `top`, `ping <host>`                  | Memory, tasks, network                                  |
-| `heap regions`                                | Memory, with each internal heap region listed           |
+| Command                                        | Use                                                     |
+| ---------------------------------------------- | ------------------------------------------------------- |
+| `param list`, `param set <name> <value>`       | Settings; `reboot` afterwards, they are read at boot    |
+| `spotify status\|play\|pause\|next\|previous`  | Playback                                                |
+| `spotify devices`                              | List Spotify Connect devices (`*` marks the active one) |
+| `spotify tv`                                   | Start playing on the TV, waking it if needed            |
+| `spotify transfer "<name or id>"`              | Move playback to a device                               |
+| `spotify users`                                | List the linked accounts (`*` marks the active one)     |
+| `spotify user <n>`, `spotify removeUser <n>`   | Switch to an account; forget one                        |
+| `spotify link`, `spotify linkStop`             | Serve the account link page (prints its address); stop  |
+| `cast status\|up\|down`                        | Cast volume link state; step one detent                 |
+| `heap`, `top`, `ping <host>`                   | Memory, tasks, network                                  |
+| `heap regions`                                 | Memory, with each internal heap region listed           |
+| `spotify getPlaylists`, `spotify playlists`    | Reload the playlist list; print it in screen order      |
+| `spotify openPlaylist <n>`                     | Open playlist row n as if tapped                        |
+| `spotify scrollSongs <n>`, `spotify moreSongs` | Scroll the song list n rows; load its next page         |
+| `spotify songs`                                | Loaded songs and the thumbnail cache                    |
+| `spotify get "<path>"`                         | Raw reply of a Web API GET                              |
 
 `spotify <action>` runs the action with verbose logging, which prints the raw Web API JSON.
 

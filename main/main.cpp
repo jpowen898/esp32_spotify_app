@@ -21,6 +21,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_devices.h"
+#include "ui_playlists.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
 #include "display_init.h"
@@ -193,9 +194,9 @@ static void apply_encoder_scroll()
 
     lv_obj_t* act_scr = lv_scr_act();
     if (act_scr == ui_Playlists_Screen)
-        lv_obj_scroll_by(ui_Playlists_Container, 0, scroll_amount, LV_ANIM_ON);
+        lv_obj_scroll_by_bounded(ui_Playlists_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_PlayList_Screen)
-        lv_obj_scroll_by(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
+        lv_obj_scroll_by_bounded(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_Queue_Screen)
         lv_obj_scroll_by(ui_Queue_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_Devices_Screen)
@@ -366,6 +367,26 @@ static void ui_link_stop_cb(void)
     sp.stopLinking();
 }
 
+static void ui_open_playlist_cb(int row)
+{
+    sp.openPlaylist(row);
+}
+
+static void ui_play_song_cb(int row)
+{
+    sp.playSong(row);
+}
+
+static void ui_queue_song_cb(int row)
+{
+    sp.queueSong(row);
+}
+
+static void ui_load_more_songs_cb(void)
+{
+    sp.loadMoreSongs();
+}
+
 static void ui_set_volume_cb(int percent)
 {
     volume_from_arc = percent;
@@ -463,9 +484,15 @@ extern "C" void app_main(void)
     // remove dummy list items created by ui generator
     ui_lvgl_lock(-1);
     lv_obj_del(ui_Queue_Item_Panel);
-    lv_obj_remove_event_cb(ui_Playlist_Panel, ui_event_Playlist_Panel);
-    lv_obj_del(ui_Playlist_Panel);
-    lv_obj_del(ui_Playlist_Item_Panel);
+
+    // fill the playlist and song lists of the generated screens
+    static const ui_playlists_callbacks_t playlist_callbacks = {
+        .open_playlist = ui_open_playlist_cb,
+        .play_song     = ui_play_song_cb,
+        .queue_song    = ui_queue_song_cb,
+        .load_more     = ui_load_more_songs_cb,
+    };
+    ui_playlists_init(&playlist_callbacks);
 
     // add the device chip, Devices screen and Play on TV button to the generated screens
     static const ui_devices_callbacks_t device_callbacks = {
@@ -500,8 +527,6 @@ extern "C" void app_main(void)
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
 
     // adjust all scrollable containers to start at top
-    lv_obj_scroll_by(ui_Playlists_Container, 0, -100, LV_ANIM_OFF);
-    lv_obj_scroll_by(ui_Songs_Container, 0, -100, LV_ANIM_OFF);
     lv_obj_scroll_by(ui_Queue_Container, 0, -100, LV_ANIM_OFF);
     ui_lvgl_unlock();
 

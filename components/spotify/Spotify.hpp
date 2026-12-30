@@ -17,8 +17,6 @@
 #include <mutex>
 #include <vector>
 #include <SpotifyQueueItem.hpp>
-#include <SpotifyPlaylist.hpp>
-#include <SpotifyPlaylistItem.hpp>
 #include <atomic>
 
 using json = nlohmann::json;
@@ -298,21 +296,45 @@ public:
     bool requestQueue();
 
     /**
-     * @brief Request user playlists
-     * @param offset Offset for pagination
-     * @param limit Maximum number of playlists to retrieve
-     * @return true if successful, false otherwise
+     * @brief Reload the playlist list: all of the account's playlists, a page per action, with
+     * Liked Songs and Recently Played first and the most recently used playlists after them
+     * @return true if the action was queued
      */
-    bool requestPlaylists(size_t offset = 0, size_t limit = 20);
+    bool requestPlaylists();
 
     /**
-     * @brief Request a specific playlist by ID
-     * @param playlist_id Spotify ID of the playlist to retrieve
-     * @param offset Offset for pagination
-     * @param limit Maximum number of tracks to retrieve
-     * @return true if successful, false otherwise
+     * @brief Start loading the songs of a playlist row. Call with the UI lock held, after
+     * ui_songs_clear(), as the Playlists screen does when a row is tapped.
+     * @return true if the action was queued
      */
-    bool requestPlaylist(std::string playlist_id, size_t offset = 0, size_t limit = 50);
+    bool openPlaylist(int row);
+
+    /**
+     * @brief Load the next page of songs of the open playlist
+     * @return true if the action was queued
+     */
+    bool loadMoreSongs();
+
+    /**
+     * @brief Play song row of the open playlist, in the playlist. Call with the UI lock held.
+     */
+    bool playSong(int row);
+
+    /**
+     * @brief Add song row of the open playlist to the queue. Call with the UI lock held.
+     */
+    bool queueSong(int row);
+
+    /**
+     * @brief Print the playlist rows in screen order, or the loaded songs of the open playlist
+     */
+    void printPlaylists();
+    void printSongs();
+
+    /**
+     * @brief GET a Web API path, such as "me/playlists?limit=1", and log the raw reply
+     */
+    bool apiGet(const std::string& path);
 
     /**
      * @brief Update the currently playing track information
@@ -500,10 +522,37 @@ private:
     std::vector<TrackInfo> m_queue;                ///< Current playback queue
     std::vector<TrackInfo> m_recentlyPlayed;       ///< Recently played tracks
     bool                   m_verbose = false;      ///< Whether to log detailed information
-    std::vector<std::unique_ptr<SpotifyQueueItem>>    m_songQueue;
-    std::vector<std::unique_ptr<SpotifyPlaylist>>     m_playlists;
-    std::string                                       m_activePlaylistId;
-    std::vector<std::unique_ptr<SpotifyPlaylistItem>> m_playlistItems;
+    std::vector<std::unique_ptr<SpotifyQueueItem>> m_songQueue;
+    std::string                                    m_activePlaylistId;
+
+    struct PlaylistInfo
+    {
+        std::string name;
+        std::string id;  ///< Playlist ID, or a spotify:collection: name for the built-in rows
+        std::string uri; ///< Context URI to play it in; empty when there is none
+    };
+    struct SongInfo
+    {
+        std::string name;
+        std::string artist;
+        std::string uri;
+    };
+    ///< Playlist rows in screen order; written by the Spotify task under the UI lock
+    std::vector<PlaylistInfo> m_playlists;
+    std::vector<PlaylistInfo> m_libraryPlaylists; ///< The account's playlists in library order
+    std::vector<std::string>  m_recentContexts;   ///< Playlist URIs, most recently used first
+    uint32_t                  m_playlistsGeneration = 0; ///< Drops pages of an older reload
+    std::string               m_openPlaylistId;          ///< ID of the playlist the songs belong to
+    std::vector<SongInfo>     m_songs; ///< Songs of the open playlist; written under the UI lock
+    int                       m_songsNextOffset = 0; ///< API offset of the next page
+    bool                      m_songsMore       = false;
+    std::atomic<uint32_t>     m_songsGeneration{0}; ///< Bumped each time a playlist is opened
+
+    void fetchPlaylistsPage(int offset, uint32_t generation, bool verbose);
+    void fetchRecentContexts();
+    void showPlaylists();
+    void fetchSongsPage(const std::string& id, int offset, uint32_t generation);
+    void notePlaylistUsed(const std::string& context_uri);
 
     AlbumArt m_nextAlbumArt; ///< Album art for the next track (pre-loaded for caching)
 
@@ -534,8 +583,6 @@ private:
     uint64_t                m_statusExpiryMs = 0; ///< When m_status expires (0 = when replaced)
     std::string             m_chipText;           ///< Text currently on the device chip
 
-    friend class SpotifyPlaylist;
-    friend class SpotifyPlaylistItem;
     friend class SpotifyQueueItem;
 
     /**
@@ -697,7 +744,8 @@ private:
         UpdatePlaybackState,    ///< Refresh playback state information
         GetQueue,               ///< Get current playback queue
         GetPlaylists,           ///< Get user's playlists
-        GetPlaylist,            ///< Get a specific playlist
+        GetPlaylist,            ///< Get a page of songs of the open playlist
+        ApiGet,                 ///< GET a Web API path and log the reply (console)
         GetUserInfo,            ///< Get user information
         AddToQueue,             ///< Add a track to the playback queue
         GetDevices,             ///< Get the available playback devices
@@ -774,6 +822,8 @@ private:
                     return "GetPlaylists";
                 case SpotifyActionType::GetPlaylist:
                     return "GetPlaylist";
+                case SpotifyActionType::ApiGet:
+                    return "ApiGet";
                 case SpotifyActionType::GetUserInfo:
                     return "GetUserInfo";
                 case SpotifyActionType::AddToQueue:

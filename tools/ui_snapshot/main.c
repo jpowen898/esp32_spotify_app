@@ -13,6 +13,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_devices.h"
+#include "ui_playlists.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
 
@@ -61,6 +62,62 @@ static void show_album_art(void)
     art.data      = (const uint8_t*) pixels;
     lv_img_set_src(ui_Album_Art_Image, &art);
     lv_img_set_zoom(ui_Album_Art_Image, 256 * RES / ART_SIZE);
+}
+
+/// Give song rows stand-ins for decoded album thumbnails, one colour per album.
+static void show_thumbnails(int count)
+{
+    enum
+    {
+        ALBUMS = 5
+    };
+    static lv_color_t   pixels[ALBUMS][UI_THUMB_SIZE * UI_THUMB_SIZE];
+    static lv_img_dsc_t thumbs[ALBUMS];
+    for (int a = 0; a < ALBUMS; a++)
+    {
+        for (int y = 0; y < UI_THUMB_SIZE; y++)
+        {
+            for (int x = 0; x < UI_THUMB_SIZE; x++)
+            {
+                const int ring = (x - 20) * (x - 20) + (y - 20) * (y - 20) < 120;
+                pixels[a][y * UI_THUMB_SIZE + x] =
+                    ring ? lv_color_make(30, 30, 30)
+                         : lv_color_make(60 + 40 * a, 200 - 30 * a + y,
+                                         80 + 30 * ((a + x / 10) % 4));
+            }
+        }
+        thumbs[a].header.cf = LV_IMG_CF_TRUE_COLOR;
+        thumbs[a].header.w  = UI_THUMB_SIZE;
+        thumbs[a].header.h  = UI_THUMB_SIZE;
+        thumbs[a].data_size = sizeof(pixels[a]);
+        thumbs[a].data      = (const uint8_t*) pixels[a];
+    }
+    for (int i = 0; i < count; i++)
+        ui_songs_set_thumb(i, &thumbs[(i / 3) % ALBUMS]);
+}
+
+static void scroll_to_end(lv_obj_t* container)
+{
+    lv_obj_update_layout(container);
+    lv_obj_scroll_by(container, 0, -lv_obj_get_scroll_bottom(container), LV_ANIM_OFF);
+}
+
+/// Add count sample songs to the open playlist.
+static void add_songs(int count, bool more)
+{
+    static const ui_song_row_t songs[] = {
+        {"Midnight City", "M83"},
+        {"A Song With A Title Far Too Long To Fit On One Line", "Somebody & The Long Names"},
+        {"Holocene", "Bon Iver"},
+        {"Re: Stacks", "Bon Iver"},
+        {"Dog Days Are Over", "Florence + The Machine"},
+        {"Retrograde", "James Blake"},
+        {"Breathe", "Telepopmusik"},
+    };
+    ui_song_row_t rows[64];
+    for (int i = 0; i < count; i++)
+        rows[i] = songs[(ui_songs_count() + i) % (sizeof(songs) / sizeof(songs[0]))];
+    ui_songs_append(rows, count, more);
 }
 
 /// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
@@ -123,6 +180,8 @@ int main(int argc, char** argv)
     ui_accounts_init(&account_callbacks);
     const ui_volume_callbacks_t volume_callbacks = {0};
     ui_volume_init(&volume_callbacks);
+    const ui_playlists_callbacks_t playlist_callbacks = {0};
+    ui_playlists_init(&playlist_callbacks);
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
     lv_label_set_text(ui_Artist_Label, "M83");
@@ -149,6 +208,52 @@ int main(int argc, char** argv)
     snapshot(ui_Now_Playing_Screen, "now_playing_status");
 
     snapshot(ui_Main_Screen, "main");
+
+    const char* playlists[] = {
+        "Liked Songs",
+        "Recently Played",
+        "Road Trip",
+        "chill",
+        "A Playlist Name That Goes On And On",
+        "Rock",
+        "Shazams",
+        "curated sleep",
+        "MTBing",
+        "Everything",
+        "Scherezade",
+        "The Mish",
+    };
+    snapshot(ui_Playlists_Screen, "playlists_empty");
+    ui_playlists_set_rows(playlists, 12);
+    snapshot(ui_Playlists_Screen, "playlists");
+    lv_obj_scroll_to_y(ui_Playlists_Container, 1000, LV_ANIM_OFF);
+    snapshot(ui_Playlists_Screen, "playlists_scrolled");
+    ui_playlists_set_rows(playlists, 4);
+    snapshot(ui_Playlists_Screen, "playlists_shrunk");
+
+    ui_songs_clear("Road Trip");
+    snapshot(ui_PlayList_Screen, "songs_loading");
+    add_songs(20, true);
+    snapshot(ui_PlayList_Screen, "songs");
+    show_thumbnails(20);
+    snapshot(ui_PlayList_Screen, "songs_thumbs");
+    lv_obj_scroll_to_y(ui_Songs_Container, 3 * 50, LV_ANIM_OFF);
+    snapshot(ui_PlayList_Screen, "songs_thumbs_scrolled");
+    scroll_to_end(ui_Songs_Container);
+    snapshot(ui_PlayList_Screen, "songs_loading_more");
+    add_songs(20, true);
+    add_songs(7, false);
+    show_thumbnails(30);
+    scroll_to_end(ui_Songs_Container);
+    snapshot(ui_PlayList_Screen, "songs_end");
+    ui_songs_set_failed();
+    snapshot(ui_PlayList_Screen, "songs_more_failed");
+    ui_songs_clear("A Playlist Name That Goes On And On");
+    add_songs(0, false);
+    snapshot(ui_PlayList_Screen, "songs_empty");
+    ui_songs_clear("Rock");
+    ui_songs_set_failed();
+    snapshot(ui_PlayList_Screen, "songs_failed");
 
     snapshot(ui_Devices_Screen, "devices_loading");
     const ui_device_row_t rows[] = {
