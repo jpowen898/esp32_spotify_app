@@ -389,9 +389,9 @@ static void ui_arc_cb(lv_event_t* e)
     if (volume_touch)
         return;
 
-    int arc_value = lv_arc_get_value(ui_Now_Playing_Arc);
-    int position_ms =
-        (arc_value * sp.getCurrentlyPlayingInfo().currentTrack.duration_ms) / ARC_MAX_VAL;
+    int arc_value   = lv_arc_get_value(ui_Now_Playing_Arc);
+    int position_ms = static_cast<int>(
+        (int64_t) arc_value * sp.getCurrentlyPlayingInfo().currentTrack.duration_ms / ARC_MAX_VAL);
     // update time label while dragging
     std::string track_progress = ms_to_min_sec(position_ms);
     if (std::string(lv_label_get_text(ui_Song_Time_Played_Label)) != track_progress)
