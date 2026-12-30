@@ -7,8 +7,10 @@
  * driver settles for a weak one, and a signal that drops later. When the signal is below the
  * roam_rssi param (seen just after joining, or reported by the esp_wifi_set_rssi_threshold event),
  * a scan for the network name lists its access points. If one is ROAM_MARGIN_DB stronger the
- * station leaves and joins that one by BSSID, retrying it a few times if it refuses. Checks while
- * the signal stays poor back off from ROAM_BACKOFF_MIN_MS to ROAM_BACKOFF_MAX_MS. Nothing here
+ * station leaves and joins that one by BSSID, retrying it a few times if it refuses; one that
+ * still refuses is left alone for ROAM_FAILED_SKIP_MS. Checks while the signal stays poor back off
+ * from ROAM_BACKOFF_MIN_MS to ROAM_BACKOFF_MAX_MS, scans are at least ROAM_MIN_SCAN_GAP_MS apart,
+ * and the signal counts as fine again only ROAM_HYSTERESIS_DB above the threshold. Nothing here
  * needs 802.11k/v from the network.
  */
 
@@ -28,14 +30,19 @@
 
 namespace
 {
-constexpr int     ROAM_RSSI_DEFAULT   = -70;
-constexpr int     ROAM_MARGIN_DB      = 10;
-constexpr int64_t ROAM_FIRST_CHECK_MS = 5000;
-constexpr int64_t ROAM_BUSY_RETRY_MS  = 5000;
-constexpr int64_t ROAM_BACKOFF_MIN_MS = 30 * 1000;
-constexpr int64_t ROAM_BACKOFF_MAX_MS = 15 * 60 * 1000;
-constexpr int     ROAM_MOVE_ATTEMPTS  = 3;
-constexpr int     ROAM_MAX_NODES      = 8;
+constexpr int     ROAM_RSSI_DEFAULT    = -70;
+constexpr int     ROAM_MARGIN_DB       = 10;
+constexpr int     ROAM_HYSTERESIS_DB   = 5;
+constexpr int64_t ROAM_FIRST_CHECK_MS  = 5000;
+constexpr int64_t ROAM_BUSY_RETRY_MS   = 5000;
+constexpr int64_t ROAM_MIN_SCAN_GAP_MS = 30 * 1000;
+constexpr int64_t ROAM_SCAN_TIMEOUT_MS = 12 * 1000;
+constexpr int64_t ROAM_BACKOFF_MIN_MS  = 30 * 1000;
+constexpr int64_t ROAM_BACKOFF_MAX_MS  = 15 * 60 * 1000;
+constexpr int64_t ROAM_MOVE_TIMEOUT_MS = 30 * 1000;
+constexpr int64_t ROAM_FAILED_SKIP_MS  = 60 * 60 * 1000;
+constexpr int     ROAM_MOVE_ATTEMPTS   = 3;
+constexpr int     ROAM_MAX_NODES       = 8;
 
 const char* TAG = "WIFI_ROAM";
 
@@ -76,10 +83,14 @@ std::atomic<bool>    s_bssid_locked{false}; ///< The station config names one ac
 std::atomic<Move>    s_move{Move::NONE};
 std::atomic<int>     s_moves{0};
 std::atomic<bool>    s_just_moved{false}; ///< Joined or gave up on another access point
-bool                 s_scan_forced = false;
+std::atomic<int64_t> s_scan_started_ms{0};
+int64_t              s_last_scan_ms = 0;
+bool                 s_scan_forced  = false;
 Node                 s_target;
 int                  s_attempts;
 int64_t              s_move_started_ms;
+uint8_t              s_failed_bssid[6]; ///< Refused a move; skipped until ROAM_FAILED_SKIP_MS
+int64_t              s_failed_ms = 0;   ///< 0 when no access point failed
 
 // Kept off the stack of the event loop task, which is small. Only the event loop uses them.
 wifi_config_t    s_config;
@@ -135,27 +146,82 @@ void timer_cb(void*)
 {
     s_next_check_ms   = 0;
     const bool forced = false;
-    esp_event_post(ROAM_EVENT, ROAM_EVENT_CHECK, &forced, sizeof(forced), 0);
+    if (esp_event_post(ROAM_EVENT, ROAM_EVENT_CHECK, &forced, sizeof(forced), 0) != ESP_OK)
+        schedule_check(ROAM_BUSY_RETRY_MS); // Event queue full: try again
+}
+
+bool scan_running()
+{
+    return s_scan_running && now_ms() - s_scan_started_ms < ROAM_SCAN_TIMEOUT_MS;
+}
+
+void forget_failure(const uint8_t* bssid)
+{
+    memcpy(s_failed_bssid, bssid, sizeof(s_failed_bssid));
+    s_failed_ms = now_ms();
+}
+
+bool recently_failed(const uint8_t* bssid)
+{
+    return s_failed_ms != 0 && now_ms() - s_failed_ms < ROAM_FAILED_SKIP_MS &&
+           memcmp(s_failed_bssid, bssid, sizeof(s_failed_bssid)) == 0;
+}
+
+/// Give up on a move that joined but got no address: the disconnect lets the normal reconnect run.
+void check_move_timeout()
+{
+    const int64_t left = s_move_started_ms + ROAM_MOVE_TIMEOUT_MS - now_ms();
+    if (left > 0)
+    {
+        schedule_check(left);
+        return;
+    }
+    ESP_LOGW(TAG, "roam: move to " MACSTR " timed out, join the strongest access point",
+             MAC2STR(s_target.bssid));
+    forget_failure(s_target.bssid);
+    s_move       = Move::NONE;
+    s_just_moved = true;
+    esp_wifi_disconnect();
 }
 
 /// Look at the signal and scan for the other access points when it is poor or the check is forced.
 void check(bool forced)
 {
-    if (!is_wifi_connected() || s_move != Move::NONE)
+    if (s_move != Move::NONE)
+    {
+        check_move_timeout();
         return;
-    if (s_scan_running || espwifi_screen_scan_running())
+    }
+    if (!is_wifi_connected())
+        return;
+    if (scan_running() || espwifi_screen_scan_running())
     {
         schedule_check(ROAM_BUSY_RETRY_MS);
         return;
     }
     if (esp_wifi_sta_get_ap_info(&s_ap) != ESP_OK)
         return;
-    if (!forced && s_ap.rssi > s_rssi_poor)
+    if (!forced)
     {
-        ESP_LOGI(TAG, "roam: stay on " MACSTR " at %d dBm, signal is fine", MAC2STR(s_ap.bssid),
-                 s_ap.rssi);
-        watch_signal();
-        return;
+        if (s_ap.rssi > s_rssi_poor + ROAM_HYSTERESIS_DB)
+        {
+            ESP_LOGI(TAG, "roam: stay on " MACSTR " at %d dBm, signal is fine", MAC2STR(s_ap.bssid),
+                     s_ap.rssi);
+            watch_signal();
+            return;
+        }
+        if (s_ap.rssi > s_rssi_poor)
+        {
+            // Close to the threshold: look again later rather than scan or re-arm the event.
+            schedule_backoff();
+            return;
+        }
+        const int64_t wait = s_last_scan_ms + ROAM_MIN_SCAN_GAP_MS - now_ms();
+        if (s_last_scan_ms != 0 && wait > 0)
+        {
+            schedule_check(wait);
+            return;
+        }
     }
 
     wifi_scan_config_t scan = {};
@@ -166,8 +232,10 @@ void check(bool forced)
         schedule_check(ROAM_BUSY_RETRY_MS);
         return;
     }
-    s_scan_running = true;
-    s_scan_forced  = forced;
+    s_scan_running    = true;
+    s_scan_started_ms = now_ms();
+    s_last_scan_ms    = s_scan_started_ms;
+    s_scan_forced     = forced;
 }
 
 void start_move(const Node& node, int rssi)
@@ -183,7 +251,9 @@ void start_move(const Node& node, int rssi)
     {
         s_move = Move::NONE;
         schedule_backoff();
+        return;
     }
+    schedule_check(ROAM_MOVE_TIMEOUT_MS);
 }
 
 /// Move to the strongest other access point of the last scan if it is clearly stronger.
@@ -201,6 +271,8 @@ void decide(bool forced)
         {
             if (memcmp(s_nodes[i].bssid, s_ap.bssid, sizeof(s_ap.bssid)) == 0)
                 rssi = s_nodes[i].rssi; // Measured by the same scan as the others
+            else if (recently_failed(s_nodes[i].bssid))
+                continue;
             else if (best == nullptr || s_nodes[i].rssi > best->rssi)
                 best = &s_nodes[i];
         }
@@ -210,7 +282,15 @@ void decide(bool forced)
 
     if (best != nullptr && best_copy.rssi >= rssi + ROAM_MARGIN_DB)
     {
-        start_move(best_copy, rssi);
+        if (!espwifi_screen_scan_running())
+        {
+            start_move(best_copy, rssi);
+            return;
+        }
+        // The Wi-Fi screen waits for the radio; move at the next check.
+        ESP_LOGI(TAG, "roam: move to " MACSTR " put off while the Wi-Fi screen scans",
+                 MAC2STR(best_copy.bssid));
+        schedule_check(ROAM_BUSY_RETRY_MS);
         return;
     }
     if (best != nullptr)
@@ -220,7 +300,7 @@ void decide(bool forced)
         ESP_LOGI(TAG, "roam: stay on " MACSTR " at %d dBm, no other access point",
                  MAC2STR(s_ap.bssid), rssi);
 
-    if (rssi > s_rssi_poor)
+    if (rssi > s_rssi_poor + ROAM_HYSTERESIS_DB)
         watch_signal();
     else if (!forced || s_next_check_ms == 0)
         schedule_backoff();
@@ -234,7 +314,7 @@ void event_handler(void*, esp_event_base_t base, int32_t id, void* data)
     }
     else if (base == ROAM_EVENT && id == ROAM_EVENT_JOIN)
     {
-        if (is_wifi_connected() && s_move == Move::NONE && !s_scan_running &&
+        if (is_wifi_connected() && s_move == Move::NONE && !scan_running() &&
             esp_wifi_sta_get_ap_info(&s_ap) == ESP_OK)
             start_move(*(const Node*) data, s_ap.rssi);
     }
@@ -242,7 +322,7 @@ void event_handler(void*, esp_event_base_t base, int32_t id, void* data)
     {
         const auto* event = (const wifi_event_bss_rssi_low_t*) data;
         ESP_LOGI(TAG, "roam: signal dropped to %d dBm", (int) event->rssi);
-        if (s_next_check_ms == 0 && !s_scan_running)
+        if (s_next_check_ms == 0 && !scan_running() && s_move == Move::NONE)
             check(false);
     }
 }
@@ -261,7 +341,7 @@ void print_status()
     const int64_t next = s_next_check_ms;
     if (s_move != Move::NONE)
         printf("Moving to " MACSTR ", attempt %d\n", MAC2STR(s_target.bssid), s_attempts);
-    else if (s_scan_running)
+    else if (scan_running())
         printf("Scanning\n");
     else if (next != 0)
         printf("Next check in %lld s\n", (long long) ((next - now_ms() + 999) / 1000));
@@ -410,6 +490,8 @@ void roam_reset(void)
     s_bssid_locked = false;
     s_just_moved   = false;
     s_backoff_ms   = ROAM_BACKOFF_MIN_MS;
+    s_last_scan_ms = 0;
+    s_failed_ms    = 0;
     cancel_check();
     std::lock_guard<std::mutex> lock(s_nodes_mutex);
     s_node_count = 0;
@@ -429,7 +511,7 @@ void roam_on_connected(void)
                  MAC2STR(s_ap.bssid), s_ap.rssi, (long long) (now_ms() - s_move_started_ms));
     }
     esp_wifi_set_rssi_threshold(s_rssi_poor);
-    if (s_ap.rssi > s_rssi_poor)
+    if (s_ap.rssi > s_rssi_poor + ROAM_HYSTERESIS_DB)
     {
         s_backoff_ms = ROAM_BACKOFF_MIN_MS;
         cancel_check();
@@ -444,12 +526,11 @@ void roam_on_connected(void)
     }
 }
 
-bool roam_on_disconnected(uint8_t reason, bool may_reconnect)
+bool roam_on_disconnected(uint8_t reason)
 {
     const Move move = s_move;
-    if (!may_reconnect || move == Move::NONE)
+    if (move == Move::NONE)
     {
-        s_move = Move::NONE;
         cancel_check();
         if (s_bssid_locked)
             lock_bssid(nullptr);
@@ -475,8 +556,10 @@ bool roam_on_disconnected(uint8_t reason, bool may_reconnect)
     {
         ESP_LOGW(TAG, "roam: give up on " MACSTR ", join the strongest access point",
                  MAC2STR(s_target.bssid));
+        forget_failure(s_target.bssid);
         s_move       = Move::NONE;
         s_just_moved = true;
+        cancel_check();
         lock_bssid(nullptr);
     }
     esp_wifi_connect();
@@ -485,7 +568,12 @@ bool roam_on_disconnected(uint8_t reason, bool may_reconnect)
 
 bool roam_scan_running(void)
 {
-    return s_scan_running;
+    return scan_running();
+}
+
+bool roam_busy(void)
+{
+    return scan_running() || s_move != Move::NONE;
 }
 
 void roam_on_scan_done(const wifi_ap_record_t* records, int count)

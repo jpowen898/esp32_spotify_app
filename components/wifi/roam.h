@@ -4,8 +4,9 @@
  *
  * Private to the wifi component. A mesh network has several access points with one name. When the
  * signal of the one in use is poor, the roamer scans for the others and, if one is clearly
- * stronger, joins that one by its BSSID. wifi.cpp forwards the station events to it. All of it
- * runs on the default event loop, so the hooks below must be called from event handlers only.
+ * stronger, joins that one by its BSSID. wifi.cpp forwards the station events to it and runs its
+ * own connect and scan requests on the default event loop too, so the hooks below are only called
+ * from event handlers.
  */
 
 #pragma once
@@ -23,13 +24,15 @@ void roam_on_connected(void);
 
 /**
  * The station lost its access point. Returns true when the roamer reconnects by itself, as a move
- * to another access point is in progress; false leaves the reconnect to the caller. With
- * may_reconnect false any move is dropped, because the caller needs the radio.
+ * to another access point is in progress; false leaves the reconnect to the caller.
  */
-bool roam_on_disconnected(uint8_t reason, bool may_reconnect);
+bool roam_on_disconnected(uint8_t reason);
 
 /** True while a scan started by the roamer is running. */
 bool roam_scan_running(void);
+
+/** True while the roamer needs the radio: its scan is running or it is moving. */
+bool roam_busy(void);
 
 /** Remember the access points of the configured network from any scan, then finish a roam scan. */
 void roam_on_scan_done(const wifi_ap_record_t* records, int count);

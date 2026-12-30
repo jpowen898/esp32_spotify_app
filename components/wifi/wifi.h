@@ -53,7 +53,10 @@ void espwifi_scan(void);
 /** Copy the networks found by the last scan, strongest first. Returns how many were copied. */
 int espwifi_get_networks(espwifi_network_t* networks, int max);
 
-/** Store a network in the params and join it. An empty password means an open network. */
+/**
+ * Store a network in the params and join it. An empty password means an open network. A new
+ * password that is refused is reported as wrong after two retries.
+ */
 void espwifi_connect(const char* ssid, const char* password);
 
 /** Join the network stored in the params again. */
@@ -63,5 +66,8 @@ void espwifi_get_status(espwifi_status_t* status);
 
 /** Counter that moves whenever the status or the scan results change. */
 uint32_t espwifi_change_count(void);
+
+/** Counter that moves when the signal in the status changes by a few dB. */
+uint32_t espwifi_signal_change_count(void);
 
 #endif // ESP_WIFI_BSP_H

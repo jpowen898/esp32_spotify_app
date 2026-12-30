@@ -37,6 +37,27 @@ static bool                     s_wifiConnected = false;
 // Retries of the strongest access point before the driver tries the next one, as a mesh node
 // can refuse the first association after the knob was reset without leaving it.
 #define AP_FAILURE_RETRIES (2)
+// Retries before a password typed on the screen is reported as wrong.
+#define NEW_PASSWORD_TRIES (2)
+
+// Requests from other tasks, handled on the default event loop with the station events so that
+// they never interleave with roaming.
+ESP_EVENT_DEFINE_BASE(ESPWIFI_EVENT);
+enum
+{
+    ESPWIFI_EVENT_CONNECT, ///< Data: connect_request_t
+    ESPWIFI_EVENT_SCAN,
+};
+
+typedef struct
+{
+    char ssid[ESPWIFI_SSID_LEN];
+    char password[65];
+    bool new_credentials;
+} connect_request_t;
+
+static void        start_connection(const char* ssid, const char* password, bool new_credentials);
+static void        start_scan();
 const static char* TAG               = "WIFI";
 static int         s_reconnect_times = 0;
 
@@ -51,11 +72,13 @@ static std::atomic<bool>     s_ap_missing{false};    ///< With ESPWIFI_FAILED: n
 static std::atomic<int64_t>  s_scan_started_ms{0};
 static std::atomic<uint32_t> s_change_count{0};
 static std::atomic<int>      s_rssi{0}; ///< Signal last reported in the status
+static std::atomic<uint32_t> s_signal_change_count{0};
 static int64_t               s_rssi_sampled_ms = 0;
-static char                  s_target_ssid[ESPWIFI_SSID_LEN];
-static espwifi_network_t     s_networks[ESPWIFI_MAX_NETWORKS];
-static int                   s_network_count = 0;
-static wifi_ap_record_t      s_scan_records[MAX_SCAN_RECORDS];
+static bool s_new_credentials = false; ///< Typed on the screen and not yet seen to work
+static char s_target_ssid[ESPWIFI_SSID_LEN];
+static espwifi_network_t s_networks[ESPWIFI_MAX_NETWORKS];
+static int               s_network_count = 0;
+static wifi_ap_record_t  s_scan_records[MAX_SCAN_RECORDS];
 
 static void set_target_ssid(const char* ssid)
 {
@@ -100,17 +123,26 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
     const wifi_event_sta_disconnected_t* event = (wifi_event_sta_disconnected_t*) event_data;
     s_wifiConnected                            = false;
     ESP_LOGI(TAG, "WIFI_EVENT_STA_DISCONNECTED, reason %d", event->reason);
-    const bool roaming = roam_on_disconnected(event->reason, !s_scan_wanted);
-    if (s_scan_wanted)
+    const int max_tries = s_new_credentials && is_password_failure(event->reason)
+                              ? NEW_PASSWORD_TRIES
+                              : MAX_RECONNECT_TIMES;
+    if (roam_on_disconnected(event->reason))
     {
+        // A move to another access point; a scan waiting for the radio starts once it is done.
+        s_state = ESPWIFI_CONNECTING;
+    }
+    else if (s_scan_wanted)
+    {
+        if (s_state == ESPWIFI_CONNECTED)
+        {
+            // The link dropped while the scan waited: join again once the scan is done.
+            s_resume_wanted = true;
+            s_state         = ESPWIFI_CONNECTING;
+        }
         // The connection attempt was given up to free the radio for a scan.
         try_start_scan();
     }
-    else if (roaming)
-    {
-        s_state = ESPWIFI_CONNECTING;
-    }
-    else if (s_reconnect_times++ < MAX_RECONNECT_TIMES)
+    else if (s_reconnect_times++ < max_tries)
     {
         s_state = ESPWIFI_CONNECTING;
         esp_wifi_connect();
@@ -143,6 +175,11 @@ static void wifi_event_scan_done_handler(void* arg, esp_event_base_t event_base,
         return;
     }
     roam_on_scan_done(s_scan_records, count);
+    if (!s_scanning)
+    {
+        // Not asked for by the screen, or given up on by it; the list stays as it was.
+        return;
+    }
 
     {
         // Records come strongest first; keep the strongest access point of each named network.
@@ -191,9 +228,25 @@ static void ip_event_got_ip_handler(void* arg, esp_event_base_t event_base, int3
         set_target_ssid((const char*) ap.ssid);
         s_rssi = ap.rssi;
     }
-    s_state = ESPWIFI_CONNECTED;
+    s_state           = ESPWIFI_CONNECTED;
+    s_new_credentials = false;
     roam_on_connected();
+    try_start_scan(); // A scan that waited for a move to finish
     s_change_count++;
+}
+
+static void request_handler(void* arg, esp_event_base_t event_base, int32_t event_id,
+                            void* event_data)
+{
+    if (event_id == ESPWIFI_EVENT_CONNECT)
+    {
+        const connect_request_t* request = (const connect_request_t*) event_data;
+        start_connection(request->ssid, request->password, request->new_credentials);
+    }
+    else if (event_id == ESPWIFI_EVENT_SCAN)
+    {
+        start_scan();
+    }
 }
 
 static int initialize_wifi(int argc, char** argv)
@@ -212,6 +265,7 @@ static int initialize_wifi(int argc, char** argv)
                                NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, ip_event_got_ip_handler, NULL);
 
+    esp_event_handler_register(ESPWIFI_EVENT, ESP_EVENT_ANY_ID, request_handler, NULL);
     roam_init();
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
@@ -223,9 +277,10 @@ static int initialize_wifi(int argc, char** argv)
 }
 
 /// Join a network, dropping the current one or any attempt in progress first.
-static void start_connection(const char* ssid, const char* password)
+static void start_connection(const char* ssid, const char* password, bool new_credentials)
 {
-    wifi_config_t wifi_config         = {};
+    static wifi_config_t wifi_config; // Off the small event loop stack
+    wifi_config                       = {};
     wifi_config.sta.scan_method       = WIFI_ALL_CHANNEL_SCAN;
     wifi_config.sta.sort_method       = WIFI_CONNECT_AP_BY_SIGNAL;
     wifi_config.sta.failure_retry_cnt = AP_FAILURE_RETRIES;
@@ -239,11 +294,12 @@ static void start_connection(const char* ssid, const char* password)
     s_scan_wanted   = false;
     s_resume_wanted = false;
     s_scanning      = false;
-    roam_reset();
     esp_wifi_scan_stop();
+    roam_reset();
     esp_wifi_disconnect();
 
     set_target_ssid(ssid);
+    s_new_credentials = new_credentials;
     s_wrong_password  = false;
     s_reconnect_times = 0;
     s_state           = ESPWIFI_CONNECTING;
@@ -508,15 +564,20 @@ void espwifi_Init(void)
     // auto connect if ssid is set; an empty password means an open network
     if (s_ssid.get().length())
     {
-        start_connection(s_ssid.get().c_str(), s_password.get().c_str());
+        espwifi_reconnect();
     }
 }
 
-void espwifi_scan(void)
+/// Start the scan asked for by espwifi_scan(), on the event loop.
+static void start_scan()
 {
-    s_scan_started_ms = esp_timer_get_time() / 1000;
-    s_scanning        = true;
-    s_scan_wanted     = true;
+    if (!s_scan_wanted)
+        return; // Given up on by the screen already
+    if (roam_busy())
+    {
+        // Starts once the roaming scan or move is done.
+        return;
+    }
     if (!s_wifiConnected)
     {
         // A connection attempt keeps the radio busy, so it is put off until the scan is done. If
@@ -526,12 +587,32 @@ void espwifi_scan(void)
         s_state           = ESPWIFI_IDLE;
         esp_wifi_disconnect();
     }
-    if (!roam_scan_running())
-    {
-        // Otherwise the scan starts once the roaming scan is done.
-        try_start_scan();
-    }
+    try_start_scan();
     s_change_count++;
+}
+
+void espwifi_scan(void)
+{
+    s_scan_started_ms = esp_timer_get_time() / 1000;
+    s_scanning        = true;
+    s_scan_wanted     = true;
+    esp_event_post(ESPWIFI_EVENT, ESPWIFI_EVENT_SCAN, NULL, 0, pdMS_TO_TICKS(100));
+    s_change_count++;
+}
+
+/// Ask the event loop to join a network.
+static void post_connect(const char* ssid, const char* password, bool new_credentials)
+{
+    connect_request_t request = {};
+    strlcpy(request.ssid, ssid, sizeof(request.ssid));
+    strlcpy(request.password, password, sizeof(request.password));
+    request.new_credentials = new_credentials;
+    if (esp_event_post(ESPWIFI_EVENT, ESPWIFI_EVENT_CONNECT, &request, sizeof(request),
+                       pdMS_TO_TICKS(100)) != ESP_OK)
+    {
+        ESP_LOGE(TAG, "Could not queue the connection to %s", ssid);
+    }
+    memset(&request, 0, sizeof(request));
 }
 
 int espwifi_get_networks(espwifi_network_t* networks, int max)
@@ -555,12 +636,12 @@ void espwifi_connect(const char* ssid, const char* password)
 {
     s_ssid.set(std::string(ssid));
     s_password.set(params::password(password));
-    start_connection(ssid, password);
+    post_connect(ssid, password, true);
 }
 
 void espwifi_reconnect(void)
 {
-    start_connection(s_ssid.get().c_str(), s_password.get().c_str());
+    post_connect(s_ssid.get().c_str(), s_password.get().c_str(), false);
 }
 
 void espwifi_get_status(espwifi_status_t* status)
@@ -592,10 +673,15 @@ uint32_t espwifi_change_count(void)
         if (rssi != 0 && abs(rssi - s_rssi) >= RSSI_REPORT_STEP)
         {
             s_rssi = rssi;
-            s_change_count++;
+            s_signal_change_count++;
         }
     }
     return s_change_count;
+}
+
+uint32_t espwifi_signal_change_count(void)
+{
+    return s_signal_change_count;
 }
 
 bool espwifi_screen_scan_running(void)
