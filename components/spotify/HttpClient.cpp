@@ -5,9 +5,10 @@
 
 namespace
 {
-const int     TIMEOUT_MS     = 10000;
-const int     TX_BUFFER_SIZE = 1024; ///< Fits a request line and headers with a bearer token
-const int64_t IDLE_REUSE_US  = 30 * 1000 * 1000; ///< Older idle connections are not trusted
+const int     TIMEOUT_MS        = 10000;
+const int     REUSED_TIMEOUT_MS = 5000; ///< A kept connection that is this slow is likely dead
+const int     TX_BUFFER_SIZE    = 1024; ///< Fits a request line and headers with a bearer token
+const int64_t IDLE_REUSE_US     = 30 * 1000 * 1000; ///< Older idle connections are not trusted
 
 /// "scheme://host[:port]" of a URL, which decides whether a kept connection can serve it.
 std::string hostOf(const std::string& url)
@@ -85,6 +86,7 @@ esp_http_client_handle_t HttpClient::clientFor(const std::string& url, bool with
     esp_http_client_config_t config = {};
     config.url                      = url.c_str();
     config.timeout_ms               = TIMEOUT_MS;
+    config.keep_alive_enable        = true; // notices a silently dead peer between requests too
     config.buffer_size_tx           = TX_BUFFER_SIZE;
     config.event_handler            = onEvent;
     config.user_data                = this;
@@ -249,6 +251,7 @@ HttpClient::performRequestRaw(esp_http_client_method_t method, const std::string
             return nullptr;
         }
         esp_http_client_set_method(client, method);
+        esp_http_client_set_timeout_ms(client, reused ? REUSED_TIMEOUT_MS : TIMEOUT_MS);
 
         if (!header_key.empty() && !header_value.empty())
         {

@@ -168,6 +168,7 @@ std::unique_ptr<Spotify::AlbumArt> Spotify::downloadAndDecodeAlbumArt(const std:
 
     HttpClient                   httpClient;
     std::unique_ptr<std::string> resp = httpClient.performRequestRaw(HTTP_METHOD_GET, url);
+    httpClient.disconnect(); // free the TLS session before the decode needs memory
 
     if (!resp || resp->empty())
     {
@@ -277,6 +278,7 @@ void Spotify::task()
     {
         if (!is_wifi_connected())
         {
+            m_spotifyClient.getHttpClient().disconnect(); // the socket will not survive
             vTaskDelay(pdMS_TO_TICKS(1000));
         }
         else if (xQueueReceive(m_actionQueue, &action, pdMS_TO_TICKS(2000)) == pdPASS)
@@ -818,6 +820,7 @@ void Spotify::task()
                         HttpClient                   httpClient;
                         std::unique_ptr<std::string> resp = httpClient.performRequestRaw(
                             HTTP_METHOD_GET, m_currentlyPlayingInfo.album_art.url);
+                        httpClient.disconnect();
 
                         if (resp)
                         {
@@ -949,6 +952,10 @@ void Spotify::task()
             // update periodically if no other actions
             updateCurrentlyPlaying();
             updatePlaybackState();
+        }
+        else
+        {
+            m_spotifyClient.getHttpClient().disconnect(); // nothing to poll for
         }
         updateDeviceChip();
     }
