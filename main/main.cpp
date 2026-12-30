@@ -397,14 +397,22 @@ static void ui_arc_cb(lv_event_t* e)
     if (std::string(lv_label_get_text(ui_Song_Time_Played_Label)) != track_progress)
         lv_label_set_text(ui_Song_Time_Played_Label, track_progress.c_str());
 
+    // Seek only if the knob moved: LVGL starts a drag a few px further out than a touch reaches
+    // the ring, and a touch that never moved it would seek back to where the arc froze.
+    static bool arc_moved = false;
     if (code == LV_EVENT_PRESSED)
     {
         arc_being_touched = true;
+        arc_moved         = false;
     }
-    else if (code == LV_EVENT_RELEASED)
+    else if (code == LV_EVENT_VALUE_CHANGED)
     {
-        sp.seek(position_ms);
-
+        arc_moved = true;
+    }
+    else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST)
+    {
+        if (code == LV_EVENT_RELEASED && arc_moved)
+            sp.seek(position_ms);
         arc_being_touched = false;
     }
 }
@@ -514,6 +522,8 @@ extern "C" void app_main(void)
     lv_obj_add_event_cb(ui_Shuffle_Btn, ui_shuffle_cb, LV_EVENT_CLICKED, NULL);
     lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_PRESSED, NULL);
     lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_RELEASED, NULL);
+    lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_PRESS_LOST, NULL);
+    lv_obj_add_event_cb(ui_Now_Playing_Arc, ui_arc_cb, LV_EVENT_VALUE_CHANGED, NULL);
 
     // initialize user encoder
     user_encoder_init();
