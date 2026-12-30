@@ -30,8 +30,8 @@ idf.py -p /dev/ttyACM0 flash
 - Do not erase flash, change `partitions.csv`, or touch efuses.
 - The console must stay on USB-JTAG serial (`CONFIG_ESP_CONSOLE_USB_SERIAL_JTAG`). A build with
   the console on USB-OTG CDC reboots the chip whenever a serial port closes and makes the knob
-  re-enumerate under another name; if the port goes silent after such a flash, the knob needs to
-  be unplugged and plugged back in.
+  re-enumerate under another name. If the port goes silent after such a flash (`lsusb` shows
+  `303a:0009` instead of `303a:1001`), the knob needs its reset button pressed or a power cycle.
 
 ## Console
 
