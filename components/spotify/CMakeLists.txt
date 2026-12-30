@@ -19,4 +19,6 @@ idf_component_register(
         wifi
         ui
         cast
+        esp_new_jpeg
+        libpng
 )

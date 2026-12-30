@@ -5,7 +5,7 @@ project is specifically designed around the [WaveShare ESP32 Knob](https://www.w
 you to play, pause, skip, shuffle, track seek, play and view playlists, and add songs to the spotify queue. It can also move playback to another
 Spotify Connect device, start playing on your TV with one tap, and turn the volume of a Cast speaker with the knob.
 
-![alt text](example.png)
+![alt text](example.jpg)
 
 ---
 
