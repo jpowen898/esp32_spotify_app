@@ -6,12 +6,13 @@
  * cover: the art is shown dimmed and shaded over its lower part, text is white, and buttons have
  * dark backings. A song title or artist list too long for the screen scrolls. A tap on the Wi-Fi icon
  * opens the Wi-Fi settings, and only touches on the ring at the screen edge reach the seek arc.
- * Plain LVGL with no knowledge of Spotify. Call with the LVGL lock held.
+ * Plain LVGL with no knowledge of Spotify. Call with the LVGL lock held, except where noted.
  */
 
 #ifndef UI_NOW_PLAYING_H
 #define UI_NOW_PLAYING_H
 
+#include <stdbool.h>
 #include "lvgl.h"
 
 #ifdef __cplusplus
@@ -23,10 +24,15 @@ extern "C"
     void ui_now_playing_init(void);
 
     /**
-     * Show an album cover (LV_IMG_CF_TRUE_COLOR) behind the screen, scaled to fill it and shaded.
-     * The pixels are copied, so the cover may be freed afterwards.
+     * Copy an album cover (LV_IMG_CF_TRUE_COLOR), scaled to fill the screen and shaded, into the
+     * buffer the screen is not drawing. Slow (about 100 ms on the device), so call it WITHOUT the
+     * LVGL lock, and always from the same task. The cover may be freed once it returns. Returns
+     * false if the cover cannot be shown.
      */
-    void ui_now_playing_show_art(const lv_img_dsc_t* cover);
+    bool ui_now_playing_prepare_art(const lv_img_dsc_t* cover);
+
+    /** Show the cover prepared last, if any. Call with the LVGL lock held. */
+    void ui_now_playing_show_prepared_art(void);
 
     /** Show the plain background instead of a cover. */
     void ui_now_playing_hide_art(void);

@@ -30,8 +30,12 @@
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
 
-static lv_color_t*  s_art_pixels; ///< SCREEN_SIZE squared, in PSRAM on the device
-static lv_img_dsc_t s_art;
+// Two screen-sized buffers, in PSRAM on the device: the screen draws one while the next cover is
+// prepared in the other.
+static lv_color_t*  s_art_pixels[2];
+static lv_img_dsc_t s_art[2];
+static int          s_art_shown    = 0;      ///< Buffer the art image points at
+static int          s_art_prepared = -1;     ///< Buffer holding a cover not yet shown, or -1
 static uint8_t      s_row_keep[SCREEN_SIZE]; ///< Share of each art row left after dim and shade
 
 static void build_row_keep(void)
@@ -49,12 +53,11 @@ static void build_row_keep(void)
 
 /// Scales the cover to fill the screen, cropping the longer side, with bilinear filtering, and
 /// darkens each row by s_row_keep. Positions are in 1/256 px of the cover.
-static void bake_art(const lv_color_t* src, int w, int h)
+static void bake_art(lv_color_t* dst, const lv_color_t* src, int w, int h)
 {
     const int32_t step = LV_MIN(w, h) * 256 / SCREEN_SIZE;
     const int32_t x0   = (w * 256 - step * SCREEN_SIZE) / 2 + step / 2 - 128;
     const int32_t y0   = (h * 256 - step * SCREEN_SIZE) / 2 + step / 2 - 128;
-    lv_color_t*   dst  = s_art_pixels;
     for (int y = 0; y < SCREEN_SIZE; y++)
     {
         const int32_t     sy   = LV_CLAMP(0, y0 + y * step, (h - 1) * 256);
@@ -75,26 +78,35 @@ static void bake_art(const lv_color_t* src, int w, int h)
     }
 }
 
-void ui_now_playing_show_art(const lv_img_dsc_t* cover)
+bool ui_now_playing_prepare_art(const lv_img_dsc_t* cover)
 {
-    if (s_art_pixels == NULL)
-        s_art_pixels = lv_mem_alloc(SCREEN_SIZE * SCREEN_SIZE * sizeof(lv_color_t));
-    if (s_art_pixels == NULL || cover->header.cf != LV_IMG_CF_TRUE_COLOR || cover->header.w == 0 ||
-        cover->header.h == 0)
-    {
-        ui_now_playing_hide_art();
-        return;
-    }
+    const int    spare = 1 - s_art_shown;
+    const size_t size  = SCREEN_SIZE * SCREEN_SIZE * sizeof(lv_color_t);
+    if (s_art_pixels[spare] == NULL)
+        s_art_pixels[spare] = lv_mem_alloc(size);
+    if (s_art_pixels[spare] == NULL || cover->header.cf != LV_IMG_CF_TRUE_COLOR ||
+        cover->header.w == 0 || cover->header.h == 0)
+        return false;
 
-    bake_art((const lv_color_t*) cover->data, cover->header.w, cover->header.h);
-    s_art.header.cf = LV_IMG_CF_TRUE_COLOR;
-    s_art.header.w  = SCREEN_SIZE;
-    s_art.header.h  = SCREEN_SIZE;
-    s_art.data_size = SCREEN_SIZE * SCREEN_SIZE * sizeof(lv_color_t);
-    s_art.data      = (const uint8_t*) s_art_pixels;
-    lv_img_set_src(ui_Album_Art_Image, &s_art);
+    bake_art(s_art_pixels[spare], (const lv_color_t*) cover->data, cover->header.w,
+             cover->header.h);
+    s_art[spare].header.cf = LV_IMG_CF_TRUE_COLOR;
+    s_art[spare].header.w  = SCREEN_SIZE;
+    s_art[spare].header.h  = SCREEN_SIZE;
+    s_art[spare].data_size = size;
+    s_art[spare].data      = (const uint8_t*) s_art_pixels[spare];
+    s_art_prepared         = spare;
+    return true;
+}
+
+void ui_now_playing_show_prepared_art(void)
+{
+    if (s_art_prepared < 0)
+        return;
+    s_art_shown    = s_art_prepared;
+    s_art_prepared = -1;
+    lv_img_set_src(ui_Album_Art_Image, &s_art[s_art_shown]);
     lv_img_set_zoom(ui_Album_Art_Image, LV_IMG_ZOOM_NONE);
-    lv_obj_invalidate(ui_Album_Art_Image); // same source, new pixels
     lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
 }
 

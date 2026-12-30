@@ -86,7 +86,8 @@ static void show_album_art(cover_t cover)
     art.header.h  = ART_SIZE;
     art.data_size = sizeof(pixels);
     art.data      = (const uint8_t*) pixels;
-    ui_now_playing_show_art(&art);
+    ui_now_playing_prepare_art(&art);
+    ui_now_playing_show_prepared_art();
 }
 
 /// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
