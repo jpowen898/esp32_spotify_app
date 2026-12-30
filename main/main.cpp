@@ -458,10 +458,12 @@ extern "C" void app_main(void)
     ESP_LOGI(TAG, "Starting Spotify App\n");
 
     display_init();
+
+    // The LVGL task is already running, so the screens are built under its lock.
+    ui_lvgl_lock(-1);
     ui_init();
 
     // remove dummy list items created by ui generator
-    ui_lvgl_lock(-1);
     lv_obj_del(ui_Queue_Item_Panel);
     lv_obj_remove_event_cb(ui_Playlist_Panel, ui_event_Playlist_Panel);
     lv_obj_del(ui_Playlist_Panel);
