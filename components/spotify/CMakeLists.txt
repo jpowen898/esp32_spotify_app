@@ -2,6 +2,7 @@ idf_component_register(
     SRCS
         "HttpClient.cpp"
         "SpotifyClient.cpp"
+        "SpotifyLinkServer.cpp"
         "Spotify.cpp"
         "SpotifyQueueItem.cpp"
         "SpotifyPlaylist.cpp"
@@ -11,6 +12,8 @@ idf_component_register(
     REQUIRES
         mbedtls
         esp_http_client
+        esp_http_server
+        esp_netif
         nlohmann-json
         param
         wifi

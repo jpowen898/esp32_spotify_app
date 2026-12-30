@@ -23,7 +23,7 @@ endif()
 idf_component_register(
     SRCS
         "display_init.cpp"
-        "ui_devices.c" "ui_list.c" "ui_wifi.c"
+        "ui_accounts.c" "ui_devices.c" "ui_list.c" "ui_wifi.c"
         ${UI_SRCS}
     REQUIRES
         lvgl

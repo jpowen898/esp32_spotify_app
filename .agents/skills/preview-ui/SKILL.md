@@ -24,6 +24,8 @@ targets do not overlap.
 - Hand-written screens follow `components/ui/ui_devices.c`: plain C and LVGL, no knowledge of
   Spotify, a callbacks struct passed to an init function that `main.cpp` calls after `ui_init()`
   with the LVGL lock held.
+- `components/ui/ui_list.h` has the shared pieces: the list screen with a title, a note and
+  tappable rows, the back button, and `ui_settings_add_entry()` for a new Settings entry.
 - Add a render state to `tools/ui_snapshot/main.c` for every new screen and for each state that
   changes its layout (empty, loading, long text, scrolled).
 - Fonts built in: Montserrat 12, 14, 16, 20, 26 and 40. Colours in use: accent `0x1DDA63`, text

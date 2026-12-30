@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include "lvgl.h"
 #include "ui.h"
+#include "ui_accounts.h"
 #include "ui_devices.h"
 #include "ui_wifi.h"
 
@@ -93,6 +94,8 @@ int main(int argc, char** argv)
     ui_devices_init(&callbacks);
     const ui_wifi_callbacks_t wifi_callbacks = {0};
     ui_wifi_init(&wifi_callbacks);
+    const ui_accounts_callbacks_t account_callbacks = {0};
+    ui_accounts_init(&account_callbacks);
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
     lv_label_set_text(ui_Artist_Label, "M83");
@@ -156,5 +159,20 @@ int main(int argc, char** argv)
     snapshot(ui_Wifi_Password_Screen, "wifi_password_digits");
     lv_keyboard_set_mode(lv_obj_get_child(ui_Wifi_Password_Screen, 2), LV_KEYBOARD_MODE_USER_1);
     snapshot(ui_Wifi_Password_Screen, "wifi_password_symbols");
+
+    snapshot(ui_Accounts_Screen, "accounts_empty");
+    const ui_account_t accounts[] = {{"Alex", 0, true}, {"Sam With A Long Display Name", 2, false}};
+    ui_accounts_set_rows(accounts, 2);
+    snapshot(ui_Settings_Screen, "settings_accounts");
+    snapshot(ui_Accounts_Screen, "accounts");
+    ui_accounts_set_link(NULL, "Starting...");
+    snapshot(ui_Account_Link_Screen, "account_link_starting");
+    ui_accounts_set_link("http://192.168.100.200/", "Scan with a phone on this Wi-Fi");
+    snapshot(ui_Account_Link_Screen, "account_link");
+    ui_accounts_set_link("http://192.168.100.200/",
+                         "Could not link the account.\nScan to try again.");
+    snapshot(ui_Account_Link_Screen, "account_link_failed");
+    ui_accounts_ask_remove(2, "Sam With A Long Display Name");
+    snapshot(ui_Account_Remove_Screen, "account_remove");
     return 0;
 }

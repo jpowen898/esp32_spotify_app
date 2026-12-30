@@ -12,14 +12,19 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
   callbacks and `Spotify`.
 - `components/spotify`: the `Spotify` singleton. One task drains an action queue and makes every
   blocking Web API call; `SpotifyClient` and `HttpClient` do HTTPS and token refresh.
+  `SpotifyClient` also holds the linked accounts (four param slots, one active), and
+  `SpotifyLinkServer` is the web server a phone visits to link another one.
 - `components/cast`: Google Cast v2 sender. `CastClient` is the protocol with no ESP dependencies,
   `CastTlsTransport` is its esp-tls socket, `CastVolume` is the task that steps the volume of the
   receiver named by the `volume_ip` param.
 - `components/ui`: display and LVGL bring-up, SquareLine-generated screens in `generated/`, and
-  hand-written screens such as `ui_devices.c`.
+  hand-written screens: `ui_devices.c`, `ui_wifi.c` and `ui_accounts.c`, built on `ui_list.c`.
 - `components/param`: NVS-backed `params::Param<T>` settings.
-- `components/console_commands`, `components/wifi`: serial console commands and Wi-Fi.
+- `components/console_commands`, `components/wifi`: serial console commands, and the Wi-Fi
+  station with the scan and connect calls behind the Wi-Fi settings screen.
 - `tools/`: host-side helpers. `sq_studio_prj/`: the SquareLine Studio project.
+- `docs/link.html`: static page, hosted on HTTPS, that Spotify redirects a phone to while an
+  account is being linked. It sends the phone on to the knob.
 
 ## Build
 
@@ -47,20 +52,25 @@ idf.py build
   Secret params print as asterisks. Never read or ask for their values, and let the user enter
   passwords and tokens themselves.
 
-| Param                                        | Meaning                                                      |
-| -------------------------------------------- | ------------------------------------------------------------ |
-| `wifi_ssid`, `wifi_password`                 | Wi-Fi network                                                |
-| `client_id`, `client_secret`                 | Spotify app credentials                                      |
-| `user1_name`, `user1_token`, `user1_refresh` | Spotify account tokens                                       |
-| `tv_name`                                    | Spotify device name of the TV; empty picks the first TV      |
-| `tv_ip`                                      | TV Cast address, used to wake it and open its Spotify app    |
-| `volume_ip`                                  | Cast receiver whose volume the knob steps while the TV plays |
+| Param                                                    | Meaning                                                                  |
+| -------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `wifi_ssid`, `wifi_password`                             | Wi-Fi network                                                            |
+| `client_id`, `client_secret`                             | Spotify app credentials                                                  |
+| `userN_name`, `userN_id`, `userN_token`, `userN_refresh` | Linked Spotify accounts, N = 1 to 4                                      |
+| `active_user`                                            | Account in use, counted from 0                                           |
+| `auth_redirect`                                          | HTTPS address of the hosted `docs/link.html`, as registered with Spotify |
+| `tv_name`                                                | Spotify device name of the TV; empty picks the first TV                  |
+| `tv_ip`                                                  | TV Cast address, used to wake it and open its Spotify app                |
+| `volume_ip`                                              | Cast receiver whose volume the knob steps while the TV plays             |
 
 ## UI
 
 - `components/ui/generated/` is exported from SquareLine Studio and overwritten on every export.
   Do not edit it. Add widgets and screens in hand-written files (see `ui_devices.c`) that attach
-  to the generated screens after `ui_init()`.
+  to the generated screens after `ui_init()`. `ui_list.h` has the list screen, back button and
+  Settings entry they share.
+- Hand-written screens are fed by polling: `ui_poll_timer_cb` in `main.cpp` is an LVGL timer that
+  redraws them when a change counter (`espwifi_change_count()`, `accountsChangeCount()`) moves.
 - LVGL 8.4 is configured through Kconfig; there is no `lv_conf.h`.
 - LVGL calls from outside the LVGL task need `ui_lvgl_lock()` / `ui_lvgl_unlock()`. The mutex is
   not recursive and event callbacks already hold it, so callbacks must not lock or block: they
@@ -84,6 +94,8 @@ Say what was verified and what was not. Format changed C and C++ files with `cla
 - `CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y`: no TLS server certificate is verified, for Cast
   receivers (which use self-signed device certificates) and for the Spotify API alike.
 - Keep credentials, tokens and home network details out of commits, logs and docs.
+- While the Add account screen is open the knob serves plain HTTP on port 80, and anyone on the
+  network can link a Spotify account to it.
 
 ## Skills
 

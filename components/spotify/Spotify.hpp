@@ -13,6 +13,8 @@
 #define __SPOTIFY_HPP__
 
 #include <SpotifyClient.hpp>
+#include <SpotifyLinkServer.hpp>
+#include <mutex>
 #include <vector>
 #include <SpotifyQueueItem.hpp>
 #include <SpotifyPlaylist.hpp>
@@ -325,6 +327,59 @@ public:
      */
     void selectDeviceRow(int row);
 
+    /// What the Accounts screen shows while an account is being linked
+    struct LinkStatus
+    {
+        std::string url;            ///< Address to show as a QR code; empty when there is none
+        std::string message;        ///< Line of text under the QR code
+        bool        linked = false; ///< The account was linked and is now the active one
+    };
+
+    /**
+     * @brief List the linked accounts. Safe to call from any task.
+     */
+    std::vector<SpotifyClient::Account> accounts()
+    {
+        return m_spotifyClient.accounts();
+    }
+
+    /**
+     * @brief Counter that moves whenever the accounts or the link status change
+     */
+    uint32_t accountsChangeCount() const
+    {
+        return m_accountsChange;
+    }
+
+    /**
+     * @brief Use another linked account
+     * @param slot Account slot, as listed by accounts()
+     * @return true if successful, false otherwise
+     */
+    bool switchAccount(int slot);
+
+    /**
+     * @brief Forget a linked account
+     * @param slot Account slot, as listed by accounts()
+     * @return true if successful, false otherwise
+     */
+    bool removeAccount(int slot);
+
+    /**
+     * @brief Start serving the page a phone opens to link a Spotify account.
+     * Follow the progress with linkStatus().
+     * @return true if successful, false otherwise
+     */
+    bool startLinking();
+
+    /**
+     * @brief Stop serving the link page
+     * @return true if successful, false otherwise
+     */
+    bool stopLinking();
+
+    LinkStatus linkStatus();
+
     /**
      * @brief Print current status information to console
      */
@@ -395,6 +450,12 @@ private:
     std::atomic<int>  m_desiredVolume{-1};
     uint64_t          m_lastVolumeChangeTimeMs = 0;
 
+    SpotifyLinkServer     m_linkServer;        ///< Serves the link page while linking
+    std::string           m_linkState;         ///< State value of the linking in progress
+    std::mutex            m_linkMutex;         ///< Guards m_linkStatus
+    LinkStatus            m_linkStatus;        ///< Linking progress for the Accounts screen
+    std::atomic<uint32_t> m_accountsChange{0}; ///< See accountsChangeCount()
+
     ///< Spotify device name of the TV; when empty the first device of type TV is used
     params::Param<std::string> m_tvNameParam = {"tv_name", ""};
     ///< Address of the TV's Cast receiver, used to wake it and open its Spotify app
@@ -457,6 +518,21 @@ private:
      * @return true if the list was updated, false otherwise
      */
     bool fetchDevices(bool print = false);
+
+    /**
+     * @brief Drop what is known about the previous account and fetch the active account's data
+     */
+    void loadAccount();
+
+    /// Start the link server and publish its address for the QR code.
+    void startLink();
+
+    /// Finish linking with the authorization code the phone brought back; empty means refused.
+    void finishLink(const std::string& code);
+
+    void setLinkStatus(const std::string& url, const std::string& message, bool linked = false);
+
+    static void linkResultCb(void* context, const std::string& code, const std::string& error);
 
     /**
      * @brief Move playback to a device and confirm that it started, nudging it if it did not
@@ -532,7 +608,12 @@ private:
         AddToQueue,             ///< Add a track to the playback queue
         GetDevices,             ///< Get the available playback devices
         TransferPlayback,       ///< Move playback to another device
-        PlayOnTv                ///< Start playing on the TV, waking it if needed
+        PlayOnTv,               ///< Start playing on the TV, waking it if needed
+        SwitchAccount,          ///< Use another linked account
+        RemoveAccount,          ///< Forget a linked account
+        StartLinking,           ///< Start serving the account link page
+        StopLinking,            ///< Stop serving the account link page
+        FinishLinking           ///< Link the account an authorization code belongs to
     };
 
     /**
@@ -598,6 +679,16 @@ private:
                     return "TransferPlayback";
                 case SpotifyActionType::PlayOnTv:
                     return "PlayOnTv";
+                case SpotifyActionType::SwitchAccount:
+                    return "SwitchAccount";
+                case SpotifyActionType::RemoveAccount:
+                    return "RemoveAccount";
+                case SpotifyActionType::StartLinking:
+                    return "StartLinking";
+                case SpotifyActionType::StopLinking:
+                    return "StopLinking";
+                case SpotifyActionType::FinishLinking:
+                    return "FinishLinking";
                 default:
                     return "Unknown";
             }
@@ -612,6 +703,9 @@ private:
             return "Action Type: " + std::string(actionToString());
         }
     };
+
+    /// Queue an action for the Spotify task, which takes ownership of it.
+    bool queueAction(SpotifyAction* action);
 };
 
 #endif // __SPOTIFY_HPP__

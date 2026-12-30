@@ -8,6 +8,8 @@
 #include <CastTlsTransport.hpp>
 #include <CastVolume.hpp>
 #include <strings.h>
+#include "esp_netif.h"
+#include "esp_random.h"
 #include "ui_devices.h"
 
 void spotify_cmd_init();
@@ -22,6 +24,7 @@ const int      TV_DISCOVERY_PERIOD_MS   = 1500;
 const int      TRANSFER_CHECKS          = 4; ///< Playback state polls after a transfer
 const int      TRANSFER_CHECK_PERIOD_MS = 1000;
 const uint32_t STATUS_HOLD_MS           = 6000; ///< How long a failure stays on the device chip
+const char*    LINK_PROMPT              = "Scan with a phone on this Wi-Fi";
 
 // Typed lookups that tolerate missing or mistyped fields (JSON exceptions are disabled).
 std::string jsonString(const json& obj, const char* key)
@@ -490,14 +493,13 @@ void Spotify::task()
                     auto resp = m_spotifyClient.get("me");
                     if (resp && resp->contains("error") == false)
                     {
-                        if (resp->contains("display_name"))
-                        {
-                            m_userInfo.display_name = (*resp)["display_name"];
-                        }
-                        if (resp->contains("id"))
-                        {
-                            m_userInfo.user_id = (*resp)["id"];
-                        }
+                        m_userInfo.display_name = jsonString(*resp, "display_name");
+                        m_userInfo.user_id      = jsonString(*resp, "id");
+                        m_spotifyClient.describeActiveUser(m_userInfo.display_name.empty()
+                                                               ? m_userInfo.user_id
+                                                               : m_userInfo.display_name,
+                                                           m_userInfo.user_id);
+                        m_accountsChange++;
                     }
                 }
                 break;
@@ -516,6 +518,48 @@ void Spotify::task()
                 case SpotifyActionType::GetDevices:
                 {
                     fetchDevices(action->int_param != 0);
+                }
+                break;
+
+                case SpotifyActionType::SwitchAccount:
+                {
+                    if (m_spotifyClient.selectUser(action->int_param))
+                    {
+                        loadAccount();
+                    }
+                    else
+                    {
+                        ESP_LOGW(TAG, "There is no account %d", action->int_param + 1);
+                    }
+                }
+                break;
+
+                case SpotifyActionType::RemoveAccount:
+                {
+                    if (m_spotifyClient.removeUser(action->int_param))
+                    {
+                        loadAccount();
+                    }
+                    m_accountsChange++;
+                }
+                break;
+
+                case SpotifyActionType::StartLinking:
+                {
+                    startLink();
+                }
+                break;
+
+                case SpotifyActionType::StopLinking:
+                {
+                    m_linkServer.stop();
+                    setLinkStatus("", "");
+                }
+                break;
+
+                case SpotifyActionType::FinishLinking:
+                {
+                    finishLink(action->str_param);
                 }
                 break;
 
@@ -540,7 +584,7 @@ void Spotify::task()
             }
             delete action;
         }
-        else
+        else if (m_spotifyClient.hasActiveUser())
         {
             // update periodically if no other actions
             updateCurrentlyPlaying();
@@ -1096,6 +1140,157 @@ bool Spotify::requestUserInfo()
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetUserInfo, m_verbose};
     return xQueueSend(m_actionQueue, &action, 0) == pdPASS;
 }
+bool Spotify::queueAction(SpotifyAction* action)
+{
+    if (xQueueSend(m_actionQueue, &action, 0) == pdPASS)
+    {
+        return true;
+    }
+    delete action;
+    return false;
+}
+bool Spotify::switchAccount(int slot)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::SwitchAccount, m_verbose};
+    action->int_param     = slot;
+    return queueAction(action);
+}
+bool Spotify::removeAccount(int slot)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::RemoveAccount, m_verbose};
+    action->int_param     = slot;
+    return queueAction(action);
+}
+bool Spotify::startLinking()
+{
+    if (!is_wifi_connected())
+    {
+        // the Spotify task only runs its actions while Wi-Fi is up
+        setLinkStatus("", "Connect to Wi-Fi first");
+        return false;
+    }
+    setLinkStatus("", "Starting...");
+    return queueAction(new SpotifyAction{SpotifyActionType::StartLinking, m_verbose});
+}
+bool Spotify::stopLinking()
+{
+    return queueAction(new SpotifyAction{SpotifyActionType::StopLinking, m_verbose});
+}
+Spotify::LinkStatus Spotify::linkStatus()
+{
+    std::lock_guard<std::mutex> lock(m_linkMutex);
+    return m_linkStatus;
+}
+void Spotify::setLinkStatus(const std::string& url, const std::string& message, bool linked)
+{
+    {
+        std::lock_guard<std::mutex> lock(m_linkMutex);
+        m_linkStatus = {url, message, linked};
+    }
+    m_accountsChange++;
+}
+void Spotify::linkResultCb(void* context, const std::string& code, const std::string& error)
+{
+    Spotify*       self   = static_cast<Spotify*>(context);
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::FinishLinking, self->m_verbose};
+    action->str_param     = error.empty() ? code : "";
+    self->queueAction(action);
+}
+void Spotify::startLink()
+{
+    esp_netif_ip_info_t ip    = {};
+    esp_netif_t*        netif = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+    if (netif == nullptr || esp_netif_get_ip_info(netif, &ip) != ESP_OK || ip.ip.addr == 0)
+    {
+        setLinkStatus("", "Connect to Wi-Fi first");
+        return;
+    }
+    char address[16];
+    esp_ip4addr_ntoa(&ip.ip, address, sizeof(address));
+
+    // The state names this knob, so that the page Spotify redirects to can send the phone back
+    // here, and carries a random part that keeps other pages from finishing the link.
+    char nonce[17];
+    snprintf(nonce, sizeof(nonce), "%08lx%08lx", (unsigned long) esp_random(),
+             (unsigned long) esp_random());
+    m_linkState = std::string(address) + "_" + nonce;
+
+    const std::string authorizeUrl = m_spotifyClient.authorizeUrl(m_linkState);
+    if (authorizeUrl.empty())
+    {
+        setLinkStatus("", "Set the client_id and auth_redirect params first");
+        return;
+    }
+    if (!m_linkServer.start(authorizeUrl, m_linkState, linkResultCb, this))
+    {
+        setLinkStatus("", "Could not start the link page");
+        return;
+    }
+    const std::string url = "http://" + std::string(address) + "/";
+    ESP_LOGI(TAG, "Link an account at %s", url.c_str());
+    setLinkStatus(url, LINK_PROMPT);
+}
+void Spotify::finishLink(const std::string& code)
+{
+    if (!m_linkServer.isRunning())
+    {
+        return;
+    }
+    const std::string url = linkStatus().url;
+    if (code.empty())
+    {
+        setLinkStatus(url, "Spotify did not share the account.\nScan to try again.");
+        return;
+    }
+
+    setLinkStatus("", "Linking the account...");
+    const int slot = m_spotifyClient.linkUser(code);
+    if (slot == SpotifyClient::LINK_NO_ROOM)
+    {
+        setLinkStatus(url, "No room for another account.\nRemove one first.");
+        return;
+    }
+    if (slot < 0)
+    {
+        setLinkStatus(url, "Could not link the account.\nScan to try again.");
+        return;
+    }
+
+    m_linkServer.stop();
+    m_spotifyClient.selectUser(slot);
+    loadAccount();
+    setLinkStatus("", "", true);
+}
+void Spotify::loadAccount()
+{
+    m_userInfo             = UserInfo{};
+    m_playbackState        = PlaybackState{};
+    m_currentlyPlayingInfo = CurrentlyPlayingInfo{};
+    m_hasActiveDevice      = false;
+    m_tvActive             = false;
+    m_desiredVolume        = -1;
+    m_queue.clear();
+    m_activePlaylistId.clear();
+    ui_lvgl_lock(-1);
+    m_devices.clear();
+    showDevices();
+    ui_lvgl_unlock();
+
+    // These delete their own widgets, taking the UI lock to do it.
+    m_songQueue.clear();
+    m_playlistItems.clear();
+    m_playlists.erase(m_playlists.begin() + 2, m_playlists.end());
+
+    if (m_spotifyClient.hasActiveUser())
+    {
+        requestUserInfo();
+        requestPlaylists();
+        requestQueue();
+        updateCurrentlyPlaying();
+        updatePlaybackState();
+    }
+    m_accountsChange++;
+}
 bool Spotify::requestDevices(bool print)
 {
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetDevices, m_verbose};
@@ -1148,11 +1343,13 @@ void Spotify::setLogLevel(esp_log_level_t level)
 int spotify_cmd(int argc, char** argv);
 
 const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
-                                   "  spotify <action> [<device>]\n"
+                                   "  spotify <action> [<arg>]\n"
                                    "    action: 'play', 'pause', 'next', 'previous', 'status', "
                                    "'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', "
-                                   "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer'\n"
-                                   "    device: device name or ID for 'transfer'\n";
+                                   "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer', "
+                                   "'users', 'user', 'removeUser', 'link', 'linkStop'\n"
+                                   "    arg: device name or ID for 'transfer', account number "
+                                   "for 'user' and 'removeUser'\n";
 static struct
 {
     struct arg_str* action;
@@ -1175,9 +1372,10 @@ void spotify_cmd_init()
         arg_str1(NULL, NULL, "<action>",
                  "action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', "
                  "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
-                 "'tv', 'transfer'");
+                 "'tv', 'transfer', 'users', 'user', 'removeUser', 'link', 'linkStop'");
     s_spotify_cmd_args.device =
-        arg_str0(NULL, NULL, "<device>", "device name or ID for 'transfer'");
+        arg_str0(NULL, NULL, "<arg>",
+                 "device name or ID for 'transfer', account number for 'user' and 'removeUser'");
     s_spotify_cmd_args.end = arg_end(2);
 
     ESP_ERROR_CHECK(esp_console_cmd_register(&s_spotify_cmd_struct));
@@ -1260,6 +1458,42 @@ int spotify_cmd(int argc, char** argv)
         {
             sp.transferPlayback(s_spotify_cmd_args.device->sval[0]);
         }
+    }
+    else if (strcmp(action, "users") == 0)
+    {
+        const auto accounts = sp.accounts();
+        for (const auto& account : accounts)
+        {
+            printf("%c %d  %s\n", account.active ? '*' : ' ', account.slot + 1,
+                   account.name.c_str());
+        }
+        if (accounts.empty())
+        {
+            printf("No accounts are linked\n");
+        }
+    }
+    else if (strcmp(action, "user") == 0 || strcmp(action, "removeUser") == 0)
+    {
+        if (s_spotify_cmd_args.device->count == 0)
+        {
+            printf(SPOTIFY_USAGE_STRING);
+        }
+        else if (strcmp(action, "user") == 0)
+        {
+            sp.switchAccount(atoi(s_spotify_cmd_args.device->sval[0]) - 1);
+        }
+        else
+        {
+            sp.removeAccount(atoi(s_spotify_cmd_args.device->sval[0]) - 1);
+        }
+    }
+    else if (strcmp(action, "link") == 0)
+    {
+        sp.startLinking();
+    }
+    else if (strcmp(action, "linkStop") == 0)
+    {
+        sp.stopLinking();
     }
     else if (strcmp(action, "repeat") == 0)
     {

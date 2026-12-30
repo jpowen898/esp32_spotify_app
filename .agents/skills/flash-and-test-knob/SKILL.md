@@ -52,6 +52,9 @@ tools/console.py --wait 30                   # watch the log
 | `spotify devices`                             | List Spotify Connect devices (`*` marks the active one) |
 | `spotify tv`                                  | Start playing on the TV, waking it if needed            |
 | `spotify transfer "<name or id>"`             | Move playback to a device                               |
+| `spotify users`                               | List the linked accounts (`*` marks the active one)     |
+| `spotify user <n>`, `spotify removeUser <n>`  | Switch to an account; forget one                        |
+| `spotify link`, `spotify linkStop`            | Serve the account link page (prints its address); stop  |
 | `cast status\|up\|down`                       | Cast volume link state; step one detent                 |
 | `heap`, `top`, `ping <host>`                  | Memory, tasks, network                                  |
 

@@ -19,6 +19,7 @@
 #include "user_config.h"
 #include "user_encoder_bsp.h"
 #include "ui.h"
+#include "ui_accounts.h"
 #include "ui_devices.h"
 #include "ui_wifi.h"
 #include "display_init.h"
@@ -141,7 +142,8 @@ static void  ui_update_task(void* arg)
 static bool is_list_screen(lv_obj_t* screen)
 {
     return screen == ui_Playlists_Screen || screen == ui_PlayList_Screen ||
-           screen == ui_Queue_Screen || screen == ui_Devices_Screen || screen == ui_Wifi_Screen;
+           screen == ui_Queue_Screen || screen == ui_Devices_Screen || screen == ui_Wifi_Screen ||
+           screen == ui_Accounts_Screen;
 }
 
 /// Scroll the list on screen by what the encoder has turned since the last call.
@@ -162,6 +164,8 @@ static void apply_encoder_scroll()
         lv_obj_scroll_by_bounded(ui_Devices_Container, 0, scroll_amount, LV_ANIM_ON);
     else if (act_scr == ui_Wifi_Screen)
         lv_obj_scroll_by_bounded(ui_Wifi_Container, 0, scroll_amount, LV_ANIM_ON);
+    else if (act_scr == ui_Accounts_Screen)
+        lv_obj_scroll_by_bounded(ui_Accounts_Container, 0, scroll_amount, LV_ANIM_ON);
 }
 
 /// Put the Wi-Fi state and the scan results on the Wi-Fi settings screen.
@@ -201,10 +205,33 @@ static void show_wifi_state()
     ui_wifi_set_networks(rows, count, status.scanning);
 }
 
+/// Put the linked accounts and the progress of linking another one on the Accounts screens.
+static void show_accounts()
+{
+    const auto                accounts = sp.accounts();
+    std::vector<ui_account_t> rows;
+    for (const auto& account : accounts)
+        rows.push_back({account.name.c_str(), account.slot, account.active});
+    ui_accounts_set_rows(rows.data(), rows.size());
+
+    const Spotify::LinkStatus link = sp.linkStatus();
+    ui_accounts_set_link(link.url.empty() ? NULL : link.url.c_str(), link.message.c_str());
+    if (link.linked)
+        ui_accounts_link_finished();
+}
+
 /// LVGL timer, so it runs with the LVGL lock held and also before Wi-Fi is up: applies encoder
 /// scrolling and keeps the settings screens current.
 static void ui_poll_timer_cb(lv_timer_t* timer)
 {
+    static uint32_t accounts_change_seen = UINT32_MAX;
+    const uint32_t  accounts_change      = sp.accountsChangeCount();
+    if (accounts_change != accounts_change_seen)
+    {
+        accounts_change_seen = accounts_change;
+        show_accounts();
+    }
+
     static uint32_t wifi_change_seen = UINT32_MAX;
     const uint32_t  wifi_change      = espwifi_change_count();
     if (wifi_change != wifi_change_seen)
@@ -275,6 +302,26 @@ static void ui_play_on_tv_cb(void)
 static void ui_wifi_connect_cb(const char* ssid, const char* password)
 {
     espwifi_connect(ssid, password);
+}
+
+static void ui_select_account_cb(int slot)
+{
+    sp.switchAccount(slot);
+}
+
+static void ui_remove_account_cb(int slot)
+{
+    sp.removeAccount(slot);
+}
+
+static void ui_link_start_cb(void)
+{
+    sp.startLinking();
+}
+
+static void ui_link_stop_cb(void)
+{
+    sp.stopLinking();
 }
 
 static void ui_arc_cb(lv_event_t* e)
@@ -371,6 +418,15 @@ extern "C" void app_main(void)
         .connect = ui_wifi_connect_cb,
     };
     ui_wifi_init(&wifi_callbacks);
+
+    // add the Accounts entry to the Settings screen
+    static const ui_accounts_callbacks_t account_callbacks = {
+        .select     = ui_select_account_cb,
+        .remove     = ui_remove_account_cb,
+        .link_start = ui_link_start_cb,
+        .link_stop  = ui_link_stop_cb,
+    };
+    ui_accounts_init(&account_callbacks);
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
 
     // adjust all scrollable containers to start at top
