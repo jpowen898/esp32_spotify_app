@@ -701,6 +701,7 @@ void Spotify::task()
                     if (resp && resp->contains("error") == false)
                     {
                         ESP_LOGI(TAG, "Added to queue: %s", action->str_param.c_str());
+                        m_queueStale = true; // one refresh after a run of additions
                     }
                 }
                 break;
@@ -1771,6 +1772,11 @@ void Spotify::onPollDue()
     m_confirmDueMs = 0;
     m_lastPollMs   = now;
     updatePlaybackState();
+    if (m_queueStale)
+    {
+        m_queueStale = false;
+        requestQueue();
+    }
 }
 
 std::string Spotify::getNextSongAlbumArtUrl()
@@ -2000,9 +2006,10 @@ const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
                                    "'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', "
                                    "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer', "
                                    "'users', 'user', 'removeUser', 'link', 'linkStop', "
-                                   "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute'\n"
+                                   "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute', "
+                                   "'queue'\n"
                                    "    arg: device name or ID for 'transfer', account number "
-                                   "for 'user' and 'removeUser'\n";
+                                   "for 'user' and 'removeUser', track URI for 'queue'\n";
 static struct
 {
     struct arg_str* action;
@@ -2027,10 +2034,11 @@ void spotify_cmd_init()
                  "action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', "
                  "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
                  "'tv', 'transfer', 'users', 'user', 'removeUser', 'link', 'linkStop', "
-                 "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute'");
+                 "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute', 'queue'");
     s_spotify_cmd_args.device =
         arg_str0(NULL, NULL, "<arg>",
-                 "device name or ID for 'transfer', account number for 'user' and 'removeUser'");
+                 "device name or ID for 'transfer', account number for 'user' and 'removeUser', "
+                 "track URI for 'queue'");
     s_spotify_cmd_args.end = arg_end(2);
 
     ESP_ERROR_CHECK(esp_console_cmd_register(&s_spotify_cmd_struct));
@@ -2157,6 +2165,17 @@ int spotify_cmd(int argc, char** argv)
     else if (strcmp(action, "getNextAlbumArt") == 0)
     {
         sp.getNextAlbumArt();
+    }
+    else if (strcmp(action, "queue") == 0)
+    {
+        if (s_spotify_cmd_args.device->count == 0)
+        {
+            printf(SPOTIFY_USAGE_STRING);
+        }
+        else
+        {
+            sp.addToQueue(s_spotify_cmd_args.device->sval[0]);
+        }
     }
     else if (strcmp(action, "dj") == 0)
     {

@@ -515,6 +515,7 @@ private:
     std::string       m_endHandledUri;    ///< Track whose expected end has already been acted on
     uint64_t          m_lastPollMs   = 0; ///< When the playing track was last asked for
     uint64_t          m_confirmDueMs = 0; ///< When to ask again after a guess; 0 when none
+    bool m_queueStale = false;            ///< Songs were queued; refresh the queue at the next poll
 
     params::Param<bool> m_djMuteParam = {"dj_mute", true}; ///< Silence the AI DJ's voice
     bool                m_djTalking   = false;             ///< The DJ is talking between tracks
