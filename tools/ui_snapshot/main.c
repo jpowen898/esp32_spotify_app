@@ -13,6 +13,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_devices.h"
+#include "ui_now_playing.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
 
@@ -40,20 +41,46 @@ static void flush_cb(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* colo
     lv_disp_flush_ready(drv);
 }
 
-/// Put a bright stand-in for a decoded album cover behind the Now Playing screen.
-static void show_album_art(void)
+typedef enum
+{
+    COVER_STRIPES, ///< Bright, saturated diagonal stripes
+    COVER_WHITE,   ///< Near-white, like a plain light sleeve
+    COVER_DARK,    ///< Near-black
+    COVER_BUSY,    ///< Small black and white checks with coloured bars: high contrast everywhere
+} cover_t;
+
+static lv_color_t cover_pixel(cover_t cover, int x, int y)
+{
+    switch (cover)
+    {
+        case COVER_WHITE:
+            return lv_color_make(250 - y / 40, 248 - y / 40, 240);
+        case COVER_DARK:
+            return lv_color_make(12 + x / 30, 10, 18 + y / 30);
+        case COVER_BUSY:
+        {
+            if ((y / 24) % 3 == 1 && (x / 50) % 2 == 0)
+                return (x / 50) % 4 == 0 ? lv_color_make(255, 220, 0) : lv_color_make(0, 200, 255);
+            const int check = ((x / 6) + (y / 6)) % 2;
+            return check ? lv_color_white() : lv_color_black();
+        }
+        case COVER_STRIPES:
+        default:
+        {
+            const int stripe = ((x + y) / 30) % 2;
+            return lv_color_make(255 - 100 * stripe, 255 * x / ART_SIZE, 255 * y / ART_SIZE);
+        }
+    }
+}
+
+/// Put a stand-in for a decoded album cover behind the Now Playing screen.
+static void show_album_art(cover_t cover)
 {
     static lv_color_t   pixels[ART_SIZE * ART_SIZE];
     static lv_img_dsc_t art;
     for (int y = 0; y < ART_SIZE; y++)
-    {
         for (int x = 0; x < ART_SIZE; x++)
-        {
-            const int stripe = ((x + y) / 30) % 2;
-            pixels[y * ART_SIZE + x] =
-                lv_color_make(255 - 100 * stripe, 255 * x / ART_SIZE, 255 * y / ART_SIZE);
-        }
-    }
+            pixels[y * ART_SIZE + x] = cover_pixel(cover, x, y);
     art.header.cf = LV_IMG_CF_TRUE_COLOR;
     art.header.w  = ART_SIZE;
     art.header.h  = ART_SIZE;
@@ -61,6 +88,7 @@ static void show_album_art(void)
     art.data      = (const uint8_t*) pixels;
     lv_img_set_src(ui_Album_Art_Image, &art);
     lv_img_set_zoom(ui_Album_Art_Image, 256 * RES / ART_SIZE);
+    lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
 }
 
 /// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
@@ -123,6 +151,7 @@ int main(int argc, char** argv)
     ui_accounts_init(&account_callbacks);
     const ui_volume_callbacks_t volume_callbacks = {0};
     ui_volume_init(&volume_callbacks);
+    ui_now_playing_init();
 
     lv_label_set_text(ui_Song_Label, "Midnight City");
     lv_label_set_text(ui_Artist_Label, "M83");
@@ -135,13 +164,25 @@ int main(int argc, char** argv)
     snapshot(ui_Now_Playing_Screen, "now_playing");
     ui_volume_show(42);
     snapshot(ui_Now_Playing_Screen, "now_playing_volume");
-    show_album_art();
+    show_album_art(COVER_STRIPES);
     ui_volume_show(100);
     snapshot(ui_Now_Playing_Screen, "now_playing_art_volume_max");
     ui_volume_show(0);
     snapshot(ui_Now_Playing_Screen, "now_playing_art_volume_off");
     ui_volume_hide();
     snapshot(ui_Now_Playing_Screen, "now_playing_art");
+    show_album_art(COVER_WHITE);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_white");
+    ui_volume_show(42);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_white_volume");
+    ui_volume_hide();
+    show_album_art(COVER_DARK);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_dark");
+    show_album_art(COVER_BUSY);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_busy");
+    ui_volume_show(42);
+    snapshot(ui_Now_Playing_Screen, "now_playing_art_busy_volume");
+    ui_volume_hide();
     lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
     ui_devices_set_chip_text("No active device");
     snapshot(ui_Now_Playing_Screen, "now_playing_idle");

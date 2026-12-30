@@ -21,6 +21,7 @@
 #include "ui.h"
 #include "ui_accounts.h"
 #include "ui_devices.h"
+#include "ui_now_playing.h"
 #include "ui_volume.h"
 #include "ui_wifi.h"
 #include "display_init.h"
@@ -497,6 +498,7 @@ extern "C" void app_main(void)
         .dismissed  = ui_volume_dismissed_cb,
     };
     ui_volume_init(&volume_callbacks);
+    ui_now_playing_init();
     lv_timer_create(ui_poll_timer_cb, 50, NULL);
 
     // adjust all scrollable containers to start at top

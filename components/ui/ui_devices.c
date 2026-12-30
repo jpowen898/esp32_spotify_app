@@ -68,8 +68,8 @@ static void build_chip(void)
     lv_obj_set_ext_click_area(chip, 8);
     lv_obj_set_style_radius(chip, CHIP_HEIGHT / 2, LV_PART_MAIN | LV_STATE_DEFAULT);
     lv_obj_set_style_pad_hor(chip, 12, LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_color(chip, lv_color_hex(0x3C3838), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(chip, 150, LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_color(chip, lv_color_black(), LV_PART_MAIN | LV_STATE_DEFAULT);
+    lv_obj_set_style_bg_opa(chip, 170, LV_PART_MAIN | LV_STATE_DEFAULT); // readable over art
     lv_obj_set_style_bg_color(chip, lv_color_hex(UI_COLOR_MUTED), LV_PART_MAIN | LV_STATE_PRESSED);
     lv_obj_add_event_cb(chip, chip_clicked, LV_EVENT_CLICKED, NULL);
 
