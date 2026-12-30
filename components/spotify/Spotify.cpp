@@ -425,10 +425,13 @@ void Spotify::task()
 
                         if (resp->contains("item"))
                         {
+                            // The UI task reads the name and artist under the LVGL lock.
                             if ((*resp)["item"].contains("name"))
                             {
-                                m_currentlyPlayingInfo.currentTrack.name =
-                                    std::string((*resp)["item"]["name"]);
+                                std::string name = std::string((*resp)["item"]["name"]);
+                                ui_lvgl_lock(-1);
+                                m_currentlyPlayingInfo.currentTrack.name = std::move(name);
+                                ui_lvgl_unlock();
                             }
                             if ((*resp)["item"].contains("artists") &&
                                 (*resp)["item"]["artists"].is_array() &&
@@ -444,7 +447,9 @@ void Spotify::task()
                                         artists += ", ";
                                     artists += name->get<std::string>();
                                 }
-                                m_currentlyPlayingInfo.currentTrack.artist = artists;
+                                ui_lvgl_lock(-1);
+                                m_currentlyPlayingInfo.currentTrack.artist = std::move(artists);
+                                ui_lvgl_unlock();
                             }
                             if ((*resp)["item"].contains("album"))
                             {
