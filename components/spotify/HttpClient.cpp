@@ -85,8 +85,9 @@ std::unique_ptr<json> HttpClient::performRequest(esp_http_client_method_t method
                                                  const std::string& body, const std::string& user,
                                                  const std::string& password, bool ignore_response)
 {
-    esp_err_t                err;
-    std::string              output_buffer;
+    esp_err_t   err;
+    std::string output_buffer;
+    m_lastStatusCode                = 0;
     esp_http_client_config_t config = {};
     memset(&config, 0, sizeof(config));
     config.url                         = url.c_str();
@@ -180,6 +181,7 @@ std::unique_ptr<json> HttpClient::performRequest(esp_http_client_method_t method
         esp_http_client_cleanup(client);
         return nullptr;
     }
+    m_lastStatusCode = esp_http_client_get_status_code(client);
 
     // read response
     if (content_length > 0)
@@ -205,7 +207,7 @@ std::unique_ptr<json> HttpClient::performRequest(esp_http_client_method_t method
 
     if (output_buffer.empty())
     {
-        if (!ignore_response)
+        if (!ignore_response && m_lastStatusCode != 204)
             ESP_LOGW(TAG, "No response body received");
         return nullptr;
     }

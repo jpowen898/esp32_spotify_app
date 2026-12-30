@@ -5,8 +5,46 @@
 #include "freertos/task.h"
 #include <wifi.h>
 #include <display_init.h>
+#include <CastTlsTransport.hpp>
+#include <CastVolume.hpp>
+#include <strings.h>
+#include "ui_devices.h"
 
 void spotify_cmd_init();
+
+namespace
+{
+const char* SPOTIFY_CAST_APP_ID = "CC32E753"; ///< Cast app ID that opens Spotify on a TV
+
+const int      TV_CONNECT_TIMEOUT_MS    = 4000;
+const int      TV_DISCOVERY_ATTEMPTS    = 10; ///< Device list polls after waking the TV
+const int      TV_DISCOVERY_PERIOD_MS   = 1500;
+const int      TRANSFER_CHECKS          = 4; ///< Playback state polls after a transfer
+const int      TRANSFER_CHECK_PERIOD_MS = 1000;
+const uint32_t STATUS_HOLD_MS           = 6000; ///< How long a failure stays on the device chip
+
+// Typed lookups that tolerate missing or mistyped fields (JSON exceptions are disabled).
+std::string jsonString(const json& obj, const char* key)
+{
+    if (!obj.is_object())
+        return "";
+    auto it = obj.find(key);
+    return (it != obj.end() && it->is_string()) ? it->get<std::string>() : std::string();
+}
+
+bool jsonBool(const json& obj, const char* key)
+{
+    if (!obj.is_object())
+        return false;
+    auto it = obj.find(key);
+    return it != obj.end() && it->is_boolean() && it->get<bool>();
+}
+
+bool equalsIgnoreCase(const std::string& a, const std::string& b)
+{
+    return strcasecmp(a.c_str(), b.c_str()) == 0;
+}
+} // namespace
 
 void Spotify::playlist_play_cb(lv_event_t* e)
 {
@@ -47,16 +85,19 @@ Spotify::Spotify()
 {
     setLogLevel(ESP_LOG_WARN);
     spotify_cmd_init();
+    // Created up front so actions requested before the task starts simply wait in the queue.
+    m_actionQueue = xQueueCreate(100, sizeof(SpotifyAction*)); // 100 pending actions
 }
 Spotify::~Spotify() {}
 void Spotify::start_task()
 {
-    m_actionQueue = xQueueCreate(100, sizeof(SpotifyAction*)); // 100 pending actions
     if (m_actionQueue == nullptr)
     {
         ESP_LOGE(TAG, "Failed to create Spotify action queue");
         return;
     }
+    m_tvName = m_tvNameParam.get();
+    m_tvIp   = m_tvIpParam.get();
     xTaskCreate([](void* obj) { static_cast<Spotify*>(obj)->task(); }, "spotifyTask", 10 * 1024,
                 this, 5, &m_task);
 }
@@ -164,6 +205,7 @@ void Spotify::task()
                     {
                         ESP_LOGW(TAG, "%s does not support volume adjustment",
                                  m_playbackState.device_name.c_str());
+                        m_volumeCmdInProgress = false;
                         break;
                     }
 
@@ -275,7 +317,7 @@ void Spotify::task()
                         ESP_LOGI(TAG, "Updated currently playing: %s",
                                  m_currentlyPlayingInfo.toString().c_str());
                     }
-                    else
+                    else if (m_spotifyClient.lastStatusCode() != 204)
                     {
                         ESP_LOGE(TAG, "Failed to get currently playing track");
                     }
@@ -284,87 +326,7 @@ void Spotify::task()
 
                 case SpotifyActionType::UpdatePlaybackState:
                 {
-                    auto resp = m_spotifyClient.get("me/player");
-                    if (resp)
-                    {
-                        if (resp->contains("error"))
-                        {
-                            ESP_LOGE(TAG, "Error getting playback state: %s",
-                                     (*resp)["error"]["message"].get<std::string>().c_str());
-                            break;
-                        }
-                        else if (resp->is_null() || resp->empty())
-                        {
-                            ESP_LOGI(TAG, "No playback state available");
-                            break;
-                        }
-
-                        // m_playbackState.is_playing
-                        if (resp->contains("is_playing"))
-                        {
-                            m_playbackState.is_playing = (*resp)["is_playing"];
-                        }
-                        // m_playbackState.shuffle_state
-                        if (resp->contains("shuffle_state"))
-                        {
-                            m_playbackState.shuffle_state = (*resp)["shuffle_state"];
-                        }
-                        // m_playbackState.repeat_state
-                        if (resp->contains("repeat_state"))
-                        {
-                            m_playbackState.repeat_state = (*resp)["repeat_state"];
-                        }
-                        if (resp->contains("device"))
-                        {
-                            // m_playbackState.device_name
-                            if ((*resp)["device"].contains("name"))
-                            {
-                                m_playbackState.device_name = (*resp)["device"]["name"];
-                            }
-                            // m_playbackState.device_id
-                            if ((*resp)["device"].contains("id"))
-                            {
-                                m_playbackState.device_id = (*resp)["device"]["id"];
-                            }
-                            // m_playbackState.volume_percent
-                            if ((*resp)["device"].contains("volume_percent"))
-                            {
-                                m_playbackState.volume_percent =
-                                    (*resp)["device"]["volume_percent"];
-                                if (m_desiredVolume == -1)
-                                {
-                                    // first volume fetch, set desired volume to current
-                                    m_desiredVolume = m_playbackState.volume_percent;
-                                }
-                                else if (m_desiredVolume != m_playbackState.volume_percent &&
-                                         !m_volumeCmdInProgress)
-                                {
-                                    if (timeElapsedMs(m_lastVolumeChangeTimeMs) < 2000)
-                                    {
-                                        // Volume didn't fully update. Send another one.
-                                        queueSetVolume();
-                                    }
-                                    else
-                                    {
-                                        // external volume change detected. Update desired volume
-                                        m_desiredVolume = m_playbackState.volume_percent;
-                                    }
-                                }
-                            }
-                            // m_playbackState.supports_volume
-                            if ((*resp)["device"].contains("supports_volume"))
-                            {
-                                m_playbackState.supports_volume =
-                                    (*resp)["device"]["supports_volume"];
-                            }
-                        }
-                        ESP_LOGI(TAG, "Updated playback state: %s",
-                                 m_playbackState.toString().c_str());
-                    }
-                    else
-                    {
-                        ESP_LOGE(TAG, "Failed to get currently playing track");
-                    }
+                    fetchPlaybackState();
                 }
                 break;
 
@@ -551,6 +513,24 @@ void Spotify::task()
                 }
                 break;
 
+                case SpotifyActionType::GetDevices:
+                {
+                    fetchDevices(action->int_param != 0);
+                }
+                break;
+
+                case SpotifyActionType::TransferPlayback:
+                {
+                    transferTo(action->str_param);
+                }
+                break;
+
+                case SpotifyActionType::PlayOnTv:
+                {
+                    startOnTv();
+                }
+                break;
+
                 default:
                     break;
             }
@@ -566,7 +546,370 @@ void Spotify::task()
             updateCurrentlyPlaying();
             updatePlaybackState();
         }
+        updateDeviceChip();
     }
+}
+bool Spotify::fetchPlaybackState()
+{
+    auto resp = m_spotifyClient.get("me/player");
+    if (!resp)
+    {
+        if (m_spotifyClient.lastStatusCode() == 204)
+        {
+            // Spotify answers 204 No Content while no device is active
+            m_hasActiveDevice               = false;
+            m_playbackState.is_playing      = false;
+            m_playbackState.supports_volume = false;
+            m_playbackState.device_name.clear();
+            m_playbackState.device_id.clear();
+            m_playbackState.device_type.clear();
+            onDeviceStateUpdated();
+            return true;
+        }
+        ESP_LOGE(TAG, "Failed to get playback state");
+        return false;
+    }
+    if (resp->contains("error"))
+    {
+        ESP_LOGE(TAG, "Error getting playback state: %s",
+                 (*resp)["error"]["message"].get<std::string>().c_str());
+        return false;
+    }
+    else if (resp->is_null() || resp->empty())
+    {
+        ESP_LOGI(TAG, "No playback state available");
+        return false;
+    }
+
+    // m_playbackState.is_playing
+    if (resp->contains("is_playing"))
+    {
+        m_playbackState.is_playing = (*resp)["is_playing"];
+    }
+    // m_playbackState.shuffle_state
+    if (resp->contains("shuffle_state"))
+    {
+        m_playbackState.shuffle_state = (*resp)["shuffle_state"];
+    }
+    // m_playbackState.repeat_state
+    if (resp->contains("repeat_state"))
+    {
+        m_playbackState.repeat_state = (*resp)["repeat_state"];
+    }
+    auto device = resp->find("device");
+    if (device != resp->end() && device->is_object())
+    {
+        const std::string previousDeviceId = m_playbackState.device_id;
+        m_playbackState.device_name        = jsonString(*device, "name");
+        m_playbackState.device_id          = jsonString(*device, "id");
+        m_playbackState.device_type        = jsonString(*device, "type");
+        m_playbackState.supports_volume    = jsonBool(*device, "supports_volume");
+
+        auto volume = device->find("volume_percent");
+        if (volume != device->end() && volume->is_number())
+        {
+            m_playbackState.volume_percent = volume->get<int>();
+            if (m_desiredVolume == -1 || m_playbackState.device_id != previousDeviceId)
+            {
+                // first volume fetch, or a different device: adopt its volume rather than
+                // pushing the previous device's volume onto it
+                m_desiredVolume = m_playbackState.volume_percent;
+            }
+            else if (m_desiredVolume != m_playbackState.volume_percent && !m_volumeCmdInProgress)
+            {
+                if (timeElapsedMs(m_lastVolumeChangeTimeMs) < 2000)
+                {
+                    // Volume didn't fully update. Send another one.
+                    queueSetVolume();
+                }
+                else
+                {
+                    // external volume change detected. Update desired volume
+                    m_desiredVolume = m_playbackState.volume_percent;
+                }
+            }
+        }
+        m_hasActiveDevice = true;
+    }
+    onDeviceStateUpdated();
+    ESP_LOGI(TAG, "Updated playback state: %s", m_playbackState.toString().c_str());
+    return true;
+}
+bool Spotify::fetchDevices(bool print)
+{
+    auto resp = m_spotifyClient.get("me/player/devices");
+    if (!resp || !resp->is_object() || !resp->contains("devices") || !(*resp)["devices"].is_array())
+    {
+        ESP_LOGW(TAG, "Failed to get the device list");
+        return false;
+    }
+
+    std::vector<DeviceInfo> devices;
+    bool                    changed = !m_devicesShown;
+    for (const auto& item : (*resp)["devices"])
+    {
+        DeviceInfo device;
+        device.id        = jsonString(item, "id");
+        device.name      = jsonString(item, "name");
+        device.type      = jsonString(item, "type");
+        device.is_active = jsonBool(item, "is_active");
+        // Restricted devices and devices without an ID cannot be played on
+        if (device.id.empty() || device.name.empty() || jsonBool(item, "is_restricted"))
+            continue;
+
+        const size_t i = devices.size();
+        changed        = changed || i >= m_devices.size() || m_devices[i].id != device.id ||
+                  m_devices[i].name != device.name || m_devices[i].is_active != device.is_active;
+        devices.push_back(std::move(device));
+    }
+    changed = changed || devices.size() != m_devices.size();
+
+    // Rows are only rebuilt on a change so a refresh cannot swallow a tap in progress.
+    if (changed)
+    {
+        ui_lvgl_lock(-1);
+        m_devices = std::move(devices);
+        showDevices();
+        ui_lvgl_unlock();
+    }
+
+    if (print)
+    {
+        printf("Spotify devices:\n");
+        for (const auto& device : m_devices)
+        {
+            printf("  %c %s (%s) id=%s\n", device.is_active ? '*' : ' ', device.name.c_str(),
+                   device.type.c_str(), device.id.c_str());
+        }
+        if (m_devices.empty())
+        {
+            printf("  none\n");
+        }
+    }
+    return true;
+}
+void Spotify::showDevices()
+{
+    std::vector<ui_device_row_t> rows;
+    bool                         tvListed = false;
+    for (const auto& device : m_devices)
+    {
+        rows.push_back({device.name.c_str(), device.is_active, false});
+        tvListed = tvListed || isTv(device.name, device.type);
+    }
+
+    // A TV that is off is not in Spotify's list; offer it anyway when it can be woken.
+    const std::string label = tvLabel();
+    m_tvRow                 = -1;
+    if (!tvListed && !m_tvIp.empty())
+    {
+        m_tvRow = rows.size();
+        rows.push_back({label.c_str(), false, true});
+    }
+
+    ui_devices_set_rows(rows.data(), rows.size());
+    m_devicesShown = true;
+}
+void Spotify::selectDeviceRow(int row)
+{
+    const bool isDevice = row >= 0 && row < static_cast<int>(m_devices.size());
+    if (row == m_tvRow || (isDevice && isTv(m_devices[row].name, m_devices[row].type)))
+    {
+        playOnTv();
+    }
+    else if (isDevice)
+    {
+        transferPlayback(m_devices[row].id);
+    }
+}
+bool Spotify::isTv(const std::string& name, const std::string& type) const
+{
+    return m_tvName.empty() ? equalsIgnoreCase(type, "TV") : equalsIgnoreCase(name, m_tvName);
+}
+std::string Spotify::tvLabel() const
+{
+    return m_tvName.empty() ? "TV" : m_tvName;
+}
+bool Spotify::findDevice(const std::string& device, std::string& id, std::string& name)
+{
+    for (const auto& candidate : m_devices)
+    {
+        if (candidate.id == device || equalsIgnoreCase(candidate.name, device))
+        {
+            id   = candidate.id;
+            name = candidate.name;
+            return true;
+        }
+    }
+    return false;
+}
+std::string Spotify::findTvId()
+{
+    for (const auto& device : m_devices)
+    {
+        if (isTv(device.name, device.type))
+            return device.id;
+    }
+    return "";
+}
+bool Spotify::startPlaybackOn(const std::string& device_id)
+{
+    const bool hadSession = m_hasActiveDevice; // whether there is playback to hand over
+
+    json transfer;
+    transfer["device_ids"] = json::array({device_id});
+    transfer["play"]       = true;
+    m_spotifyClient.put("me/player", transfer.dump(), true);
+    ESP_LOGI(TAG, "Transfer request answered with HTTP %d", m_spotifyClient.lastStatusCode());
+
+    for (int check = 0; check < TRANSFER_CHECKS; check++)
+    {
+        vTaskDelay(pdMS_TO_TICKS(TRANSFER_CHECK_PERIOD_MS));
+        fetchPlaybackState();
+        const bool onDevice = m_hasActiveDevice && m_playbackState.device_id == device_id;
+        if (onDevice && m_playbackState.is_playing)
+            return true;
+        if (check != 1)
+            continue;
+
+        // Still silent after a few seconds, so nudge the device once.
+        if (onDevice)
+        {
+            // It took over the session but stayed paused: resume it.
+            m_spotifyClient.put("me/player/play?device_id=" + device_id, "", true);
+        }
+        else if (hadSession || m_userInfo.user_id.empty())
+        {
+            // It may not have been ready for the first request: hand the session over again.
+            m_spotifyClient.put("me/player", transfer.dump(), true);
+        }
+        else
+        {
+            // There was no session to hand over: start Liked Songs on it instead.
+            json play;
+            play["context_uri"] = "spotify:user:" + m_userInfo.user_id + ":collection";
+            m_spotifyClient.put("me/player/play?device_id=" + device_id, play.dump(), true);
+        }
+        ESP_LOGI(TAG, "Follow-up request answered with HTTP %d", m_spotifyClient.lastStatusCode());
+    }
+    return false;
+}
+void Spotify::transferTo(const std::string& device)
+{
+    std::string id;
+    std::string name = device;
+    if (!findDevice(device, id, name) && fetchDevices())
+    {
+        findDevice(device, id, name);
+    }
+    if (id.empty())
+    {
+        setStatus(name + " not found", STATUS_HOLD_MS);
+        return;
+    }
+
+    setStatus("Moving to " + name + "...");
+    if (startPlaybackOn(id))
+    {
+        setStatus("");
+    }
+    else
+    {
+        setStatus(name + " didn't start", STATUS_HOLD_MS);
+    }
+    updateCurrentlyPlaying();
+}
+void Spotify::startOnTv()
+{
+    if (m_tvActive && m_playbackState.is_playing)
+        return;
+
+    const std::string tv = tvLabel();
+    setStatus("Finding " + tv + "...");
+    CastVolume::getInstance().wake(); // the speaker behind the TV is about to be needed
+    std::string id = fetchDevices() ? findTvId() : "";
+
+    if (id.empty() && !m_tvIp.empty())
+    {
+        // The TV only shows up in Spotify once its app is running, so start it over Cast.
+        // A TV that cannot be reached gets a short grace period in case it was just turned on.
+        setStatus("Waking " + tv + "...");
+        const int attempts = launchSpotifyOnTv() ? TV_DISCOVERY_ATTEMPTS : 2;
+        for (int attempt = 0; attempt < attempts && id.empty(); attempt++)
+        {
+            vTaskDelay(pdMS_TO_TICKS(TV_DISCOVERY_PERIOD_MS));
+            if (fetchDevices())
+                id = findTvId();
+        }
+    }
+    if (id.empty())
+    {
+        setStatus(tv + " not found", STATUS_HOLD_MS);
+        return;
+    }
+
+    setStatus("Starting " + tv + "...");
+    if (startPlaybackOn(id))
+    {
+        setStatus("");
+    }
+    else
+    {
+        setStatus(tv + " didn't start", STATUS_HOLD_MS);
+    }
+    updateCurrentlyPlaying();
+}
+bool Spotify::launchSpotifyOnTv()
+{
+    CastTlsTransport           transport;
+    CastClient                 cast(transport);
+    CastClient::ReceiverStatus status;
+    if (!cast.connect(m_tvIp, TV_CONNECT_TIMEOUT_MS))
+    {
+        ESP_LOGW(TAG, "TV is not reachable at %s", m_tvIp.c_str());
+        return false;
+    }
+    const bool confirmed = cast.launch(SPOTIFY_CAST_APP_ID, status);
+    ESP_LOGI(TAG, "Spotify launch on the TV %s", confirmed ? "confirmed" : "not confirmed");
+    cast.disconnect();
+    return true;
+}
+void Spotify::onDeviceStateUpdated()
+{
+    const bool tvActive =
+        m_hasActiveDevice && isTv(m_playbackState.device_name, m_playbackState.device_type);
+    if (tvActive && !m_tvActive)
+    {
+        // The speaker behind the TV is likely powering up; get its volume link ready.
+        CastVolume::getInstance().wake();
+    }
+    m_tvActive       = tvActive;
+    m_knobDrivesCast = tvActive || !m_hasActiveDevice;
+    updateDeviceChip();
+}
+void Spotify::setStatus(const std::string& text, uint32_t hold_ms)
+{
+    m_status         = text;
+    m_statusExpiryMs = hold_ms == 0 ? 0 : getCurrentTimestampMs() + hold_ms;
+    updateDeviceChip();
+}
+void Spotify::updateDeviceChip()
+{
+    if (m_statusExpiryMs != 0 && getCurrentTimestampMs() > m_statusExpiryMs)
+    {
+        m_status.clear();
+        m_statusExpiryMs = 0;
+    }
+
+    const std::string text = !m_status.empty()   ? m_status
+                             : m_hasActiveDevice ? m_playbackState.device_name
+                                                 : "No active device";
+    if (text == m_chipText)
+        return;
+    m_chipText = text;
+    ui_lvgl_lock(-1);
+    ui_devices_set_chip_text(text.c_str());
+    ui_lvgl_unlock();
 }
 int Spotify::CurrentlyPlayingInfo::getProgress_ms()
 {
@@ -632,6 +975,14 @@ bool Spotify::previous()
 }
 bool Spotify::changeVolume(int volumeDiff)
 {
+    CastVolume& cast = CastVolume::getInstance();
+    if (m_knobDrivesCast && cast.isConfigured())
+    {
+        // Stepping while the link is down drops the detent but brings the reconnect forward.
+        cast.step(volumeDiff > 0 ? 1 : -1);
+        if (cast.isReady())
+            return true;
+    }
     return setVolume(m_desiredVolume + volumeDiff);
 }
 bool Spotify::setVolume(int volume)
@@ -745,6 +1096,23 @@ bool Spotify::requestUserInfo()
     SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetUserInfo, m_verbose};
     return xQueueSend(m_actionQueue, &action, 0) == pdPASS;
 }
+bool Spotify::requestDevices(bool print)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::GetDevices, m_verbose};
+    action->int_param     = print;
+    return xQueueSend(m_actionQueue, &action, 0) == pdPASS;
+}
+bool Spotify::transferPlayback(const std::string& device)
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::TransferPlayback, m_verbose};
+    action->str_param     = device;
+    return xQueueSend(m_actionQueue, &action, 0) == pdPASS;
+}
+bool Spotify::playOnTv()
+{
+    SpotifyAction* action = new SpotifyAction{SpotifyActionType::PlayOnTv, m_verbose};
+    return xQueueSend(m_actionQueue, &action, 0) == pdPASS;
+}
 std::string Spotify::TrackInfo::toString()
 {
     return "Track: " + name + ", Artist: " + artist + ", Album: " + album;
@@ -780,14 +1148,15 @@ void Spotify::setLogLevel(esp_log_level_t level)
 int spotify_cmd(int argc, char** argv);
 
 const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
-                                   "  spotify <action>\n"
+                                   "  spotify <action> [<device>]\n"
                                    "    action: 'play', 'pause', 'next', 'previous', 'status', "
                                    "'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', "
-                                   "'getPlaylists', 'repeat'\n";
+                                   "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer'\n"
+                                   "    device: device name or ID for 'transfer'\n";
 static struct
 {
     struct arg_str* action;
-    // struct arg_str* inputStr;
+    struct arg_str* device;
     struct arg_end* end;
 } s_spotify_cmd_args;
 static esp_console_cmd_t s_spotify_cmd_struct{
@@ -805,7 +1174,10 @@ void spotify_cmd_init()
     s_spotify_cmd_args.action =
         arg_str1(NULL, NULL, "<action>",
                  "action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', "
-                 "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat'");
+                 "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
+                 "'tv', 'transfer'");
+    s_spotify_cmd_args.device =
+        arg_str0(NULL, NULL, "<device>", "device name or ID for 'transfer'");
     s_spotify_cmd_args.end = arg_end(2);
 
     ESP_ERROR_CHECK(esp_console_cmd_register(&s_spotify_cmd_struct));
@@ -869,6 +1241,25 @@ int spotify_cmd(int argc, char** argv)
     else if (strcmp(action, "getPlaylists") == 0)
     {
         sp.requestPlaylists();
+    }
+    else if (strcmp(action, "devices") == 0)
+    {
+        sp.requestDevices(true);
+    }
+    else if (strcmp(action, "tv") == 0)
+    {
+        sp.playOnTv();
+    }
+    else if (strcmp(action, "transfer") == 0)
+    {
+        if (s_spotify_cmd_args.device->count == 0)
+        {
+            printf(SPOTIFY_USAGE_STRING);
+        }
+        else
+        {
+            sp.transferPlayback(s_spotify_cmd_args.device->sval[0]);
+        }
     }
     else if (strcmp(action, "repeat") == 0)
     {

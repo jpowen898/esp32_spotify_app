@@ -1,0 +1,129 @@
+/**
+ * @file main.c
+ * @brief Renders the knob UI off-target and writes one image per screen state
+ *
+ * Builds the generated SquareLine screens plus the hand-written UI against the firmware's LVGL
+ * configuration, puts sample data on them the way the application would, and dumps each frame as
+ * a PPM with the round panel outline applied. tools/ui_snapshot.sh builds and runs this.
+ */
+
+#include <stdint.h>
+#include <stdio.h>
+#include "lvgl.h"
+#include "ui.h"
+#include "ui_devices.h"
+
+#define RES 360
+#define OUTSIDE_PANEL_GRAY 70
+
+static lv_color_t  s_draw_buf[RES * RES];
+static uint8_t     s_frame[RES * RES * 3];
+static const char* s_out_dir;
+
+static void flush_cb(lv_disp_drv_t* drv, const lv_area_t* area, lv_color_t* colors)
+{
+    for (int y = area->y1; y <= area->y2; y++)
+    {
+        for (int x = area->x1; x <= area->x2; x++)
+        {
+            const uint32_t argb = lv_color_to32(*colors++);
+            uint8_t*       px   = &s_frame[(y * RES + x) * 3];
+            px[0]               = (argb >> 16) & 0xFF;
+            px[1]               = (argb >> 8) & 0xFF;
+            px[2]               = argb & 0xFF;
+        }
+    }
+    lv_disp_flush_ready(drv);
+}
+
+/// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
+static void snapshot(lv_obj_t* screen, const char* name)
+{
+    lv_disp_load_scr(screen);
+    lv_obj_invalidate(screen);
+    for (int i = 0; i < 50; i++)
+    {
+        lv_tick_inc(20);
+        lv_timer_handler();
+    }
+
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s.ppm", s_out_dir, name);
+    FILE* file = fopen(path, "wb");
+    if (file == NULL)
+    {
+        perror(path);
+        return;
+    }
+    fprintf(file, "P6\n%d %d\n255\n", RES, RES);
+    for (int y = 0; y < RES; y++)
+    {
+        for (int x = 0; x < RES; x++)
+        {
+            // Grey out what the round panel cannot show.
+            const int     dx        = 2 * x - (RES - 1);
+            const int     dy        = 2 * y - (RES - 1);
+            const uint8_t outside[] = {OUTSIDE_PANEL_GRAY, OUTSIDE_PANEL_GRAY, OUTSIDE_PANEL_GRAY};
+            const int     visible   = dx * dx + dy * dy <= RES * RES;
+            fwrite(visible ? &s_frame[(y * RES + x) * 3] : outside, 1, 3, file);
+        }
+    }
+    fclose(file);
+}
+
+int main(int argc, char** argv)
+{
+    s_out_dir = argc > 1 ? argv[1] : ".";
+
+    lv_init();
+    static lv_disp_draw_buf_t draw_buf;
+    static lv_disp_drv_t      drv;
+    lv_disp_draw_buf_init(&draw_buf, s_draw_buf, NULL, RES * RES);
+    lv_disp_drv_init(&drv);
+    drv.hor_res      = RES;
+    drv.ver_res      = RES;
+    drv.flush_cb     = flush_cb;
+    drv.draw_buf     = &draw_buf;
+    drv.full_refresh = 1;
+    lv_disp_drv_register(&drv);
+
+    ui_init();
+    const ui_devices_callbacks_t callbacks = {0};
+    ui_devices_init(&callbacks);
+
+    lv_label_set_text(ui_Song_Label, "Midnight City");
+    lv_label_set_text(ui_Artist_Label, "M83");
+    lv_label_set_text(ui_Song_Time_Played_Label, "1:24");
+    lv_label_set_text(ui_Song_Time_Remaining_Label, "4:03");
+    lv_arc_set_value(ui_Now_Playing_Arc, 350);
+    lv_obj_add_state(ui_Play_Button, LV_STATE_CHECKED);
+
+    ui_devices_set_chip_text("Living Room TV");
+    snapshot(ui_Now_Playing_Screen, "now_playing");
+    ui_devices_set_chip_text("No active device");
+    snapshot(ui_Now_Playing_Screen, "now_playing_idle");
+    ui_devices_set_chip_text("Starting on Living Room TV...");
+    snapshot(ui_Now_Playing_Screen, "now_playing_status");
+
+    snapshot(ui_Main_Screen, "main");
+
+    snapshot(ui_Devices_Screen, "devices_loading");
+    const ui_device_row_t rows[] = {
+        {"Kitchen Speaker", true, false},
+        {"Parker's Phone", false, false},
+        {"Living Room TV", false, true},
+        {"Office Laptop", false, false},
+        {"A Device With A Very Long Name Indeed", false, false},
+        {"Bedroom Speaker", false, false},
+        {"Garage Speaker", false, false},
+    };
+    ui_devices_set_rows(rows, 3);
+    snapshot(ui_Devices_Screen, "devices");
+    ui_devices_set_rows(rows, 7);
+    snapshot(ui_Devices_Screen, "devices_many");
+    lv_obj_scroll_to_y(ui_Devices_Container, 1000, LV_ANIM_OFF);
+    snapshot(ui_Devices_Screen, "devices_many_scrolled");
+    ui_devices_set_rows(NULL, 0);
+    snapshot(ui_Devices_Screen, "devices_empty");
+    return 0;
+}

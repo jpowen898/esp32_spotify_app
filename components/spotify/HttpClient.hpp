@@ -86,8 +86,18 @@ public:
         esp_log_level_set("http", level);
     }
 
+    /**
+     * @brief Get the HTTP status code of the most recent request
+     * @return HTTP status code, or 0 if the request got no response
+     */
+    int lastStatusCode() const
+    {
+        return m_lastStatusCode;
+    }
+
 private:
-    const char* TAG = "HttpClient"; ///< Log tag for ESP-IDF logging
+    const char* TAG              = "HttpClient"; ///< Log tag for ESP-IDF logging
+    int         m_lastStatusCode = 0;            ///< HTTP status code of the most recent request
 
     std::unique_ptr<json> performRequest(esp_http_client_method_t method, const std::string& url,
                                          const std::string& header_key,

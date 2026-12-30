@@ -98,6 +98,15 @@ public:
         return httpClient;
     }
 
+    /**
+     * @brief Get the HTTP status code of the most recent API request
+     * @return HTTP status code, or 0 if the request got no response
+     */
+    int lastStatusCode() const
+    {
+        return httpClient.lastStatusCode();
+    }
+
 private:
     const char*       TAG      = "SpotifyClient";               ///< Log tag for ESP-IDF logging
     const std::string BASE_URL = "https://api.spotify.com/v1/"; ///< Base URL for Spotify Web API

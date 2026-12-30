@@ -7,9 +7,23 @@ file(GLOB UI_SRCS
     "generated/screens/*.c"
 )
 
+set(UI_INCLUDE_DIRS
+    "."
+    "generated/"
+    "generated/components/"
+    "generated/images/"
+    "generated/screens/"
+)
+
+# SquareLine only exports a fonts directory when the project uses custom fonts
+if(EXISTS "${CMAKE_CURRENT_LIST_DIR}/generated/fonts")
+    list(APPEND UI_INCLUDE_DIRS "generated/fonts/")
+endif()
+
 idf_component_register(
     SRCS
         "display_init.cpp"
+        "ui_devices.c"
         ${UI_SRCS}
     REQUIRES
         lvgl
@@ -18,10 +32,5 @@ idf_component_register(
         i2c_bsp
         lcd_bl_pwm_bsp
     INCLUDE_DIRS
-        "."
-        "generated/"
-        "generated/components/"
-        "generated/fonts/"
-        "generated/images/"
-        "generated/screens/"
+        ${UI_INCLUDE_DIRS}
 )

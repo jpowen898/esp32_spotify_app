@@ -115,6 +115,7 @@ public:
         bool        supports_volume; ///< Whether the device supports volume control
         std::string device_name;     ///< Name of the active playback device
         std::string device_id;       ///< ID of the active playback device
+        std::string device_type;     ///< Type of the active playback device ("TV", "Speaker", ...)
 
         /**
          * @brief Convert playback state to string representation
@@ -131,6 +132,18 @@ public:
     {
         std::string display_name; ///< User's display name
         std::string user_id;      ///< User's Spotify ID
+    };
+
+    /**
+     * @struct DeviceInfo
+     * @brief A Spotify Connect device that playback can be moved to
+     */
+    struct DeviceInfo
+    {
+        std::string id;                ///< Spotify device ID
+        std::string name;              ///< Device name shown in Spotify
+        std::string type;              ///< Device type ("TV", "Speaker", "Smartphone", ...)
+        bool        is_active = false; ///< Whether this is the device that is playing
     };
 
     /**
@@ -181,8 +194,9 @@ public:
     bool seek(int position_ms);
 
     /**
-     * @brief Set the playback volume
-     * @param volumeDiff Amount to change the volume (-100 to 100)
+     * @brief Change the volume by one knob detent. While the TV is active or nothing is playing,
+     * this steps the Cast receiver set by volume_ip; otherwise it changes the Spotify volume.
+     * @param volumeDiff Spotify volume change in percent; its sign picks the Cast step direction
      * @return true if successful, false otherwise
      */
     bool changeVolume(int volumeDiff);
@@ -285,6 +299,33 @@ public:
     bool requestUserInfo();
 
     /**
+     * @brief Request the available Spotify Connect devices and refresh the Devices screen
+     * @param print Also print the device list to the console
+     * @return true if successful, false otherwise
+     */
+    bool requestDevices(bool print = false);
+
+    /**
+     * @brief Move playback to a device and start playing there
+     * @param device Device ID or device name
+     * @return true if successful, false otherwise
+     */
+    bool transferPlayback(const std::string& device);
+
+    /**
+     * @brief Start playing on the TV, waking it and opening its Spotify app first if needed.
+     * The TV is the device named by the tv_name param, or the first device of type TV.
+     * @return true if successful, false otherwise
+     */
+    bool playOnTv();
+
+    /**
+     * @brief Act on a tap on a Devices screen row. Call with the UI lock held.
+     * @param row Index of the tapped row
+     */
+    void selectDeviceRow(int row);
+
+    /**
      * @brief Print current status information to console
      */
     void printStatusString();
@@ -354,6 +395,23 @@ private:
     std::atomic<int>  m_desiredVolume{-1};
     uint64_t          m_lastVolumeChangeTimeMs = 0;
 
+    ///< Spotify device name of the TV; when empty the first device of type TV is used
+    params::Param<std::string> m_tvNameParam = {"tv_name", ""};
+    ///< Address of the TV's Cast receiver, used to wake it and open its Spotify app
+    params::Param<std::string> m_tvIpParam = {"tv_ip", ""};
+    std::string                m_tvName; ///< Copy of tv_name, fixed once the task starts
+    std::string                m_tvIp;   ///< Copy of tv_ip, fixed once the task starts
+
+    std::vector<DeviceInfo> m_devices; ///< Available devices; written under the UI lock
+    bool                    m_devicesShown = false; ///< Whether the Devices screen has been filled
+    int                     m_tvRow        = -1;    ///< Devices screen row that wakes the TV, or -1
+    bool                    m_hasActiveDevice = false; ///< Whether Spotify reports an active device
+    bool                    m_tvActive        = false; ///< Whether the active device is the TV
+    std::atomic<bool>       m_knobDrivesCast{true};    ///< Knob volume goes to the Cast receiver
+    std::string             m_status;             ///< Message shown in place of the device name
+    uint64_t                m_statusExpiryMs = 0; ///< When m_status expires (0 = when replaced)
+    std::string             m_chipText;           ///< Text currently on the device chip
+
     friend class SpotifyPlaylist;
     friend class SpotifyPlaylistItem;
     friend class SpotifyQueueItem;
@@ -385,6 +443,53 @@ private:
      * @return True if the action was successfully queued, false otherwise
      */
     bool queueSetVolume();
+
+    // The helpers below make blocking Spotify API calls and only run in the Spotify task.
+
+    /**
+     * @brief Fetch the playback state, including which device is active
+     * @return true if the state was updated, false otherwise
+     */
+    bool fetchPlaybackState();
+
+    /**
+     * @brief Fetch the available devices into m_devices and refresh the Devices screen
+     * @return true if the list was updated, false otherwise
+     */
+    bool fetchDevices(bool print = false);
+
+    /**
+     * @brief Move playback to a device and confirm that it started, nudging it if it did not
+     * @return true once the device is active and playing
+     */
+    bool startPlaybackOn(const std::string& device_id);
+
+    void transferTo(const std::string& device);
+    void startOnTv();
+
+    /**
+     * @brief Ask the TV's Cast receiver to open Spotify, which also wakes the TV
+     * @return true if the TV was reachable
+     */
+    bool launchSpotifyOnTv();
+
+    bool        findDevice(const std::string& device, std::string& id, std::string& name);
+    std::string findTvId();
+    bool        isTv(const std::string& name, const std::string& type) const;
+    std::string tvLabel() const;
+
+    /**
+     * @brief React to a change of active device: pick where knob volume goes, refresh the chip
+     */
+    void onDeviceStateUpdated();
+
+    /**
+     * @brief Show a message on the device chip in place of the device name
+     * @param hold_ms How long to show it; 0 keeps it until the next setStatus call
+     */
+    void setStatus(const std::string& text, uint32_t hold_ms = 0);
+    void updateDeviceChip();
+    void showDevices();
 
     /**
      * @brief Main task function that processes Spotify actions from the queue
@@ -424,7 +529,10 @@ private:
         GetPlaylists,           ///< Get user's playlists
         GetPlaylist,            ///< Get a specific playlist
         GetUserInfo,            ///< Get user information
-        AddToQueue              ///< Add a track to the playback queue
+        AddToQueue,             ///< Add a track to the playback queue
+        GetDevices,             ///< Get the available playback devices
+        TransferPlayback,       ///< Move playback to another device
+        PlayOnTv                ///< Start playing on the TV, waking it if needed
     };
 
     /**
@@ -484,6 +592,12 @@ private:
                     return "UpdatePlaybackState";
                 case SpotifyActionType::GetQueue:
                     return "GetQueue";
+                case SpotifyActionType::GetDevices:
+                    return "GetDevices";
+                case SpotifyActionType::TransferPlayback:
+                    return "TransferPlayback";
+                case SpotifyActionType::PlayOnTv:
+                    return "PlayOnTv";
                 default:
                     return "Unknown";
             }

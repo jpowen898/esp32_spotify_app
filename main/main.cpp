@@ -19,12 +19,14 @@
 #include "user_config.h"
 #include "user_encoder_bsp.h"
 #include "ui.h"
+#include "ui_devices.h"
 #include "display_init.h"
 
 #include "ParamMgr.h"
 #include "ConsoleCommands.h"
 #include "wifi.h"
 #include <Spotify.hpp>
+#include <CastVolume.hpp>
 #include <atomic>
 
 static std::atomic<int> scroll_accumulator{0};
@@ -142,6 +144,8 @@ static void  ui_update_task(void* arg)
                 lv_obj_scroll_by(ui_Songs_Container, 0, scroll_amount, LV_ANIM_ON);
             else if (act_scr == ui_Queue_Screen)
                 lv_obj_scroll_by(ui_Queue_Container, 0, scroll_amount, LV_ANIM_ON);
+            else if (act_scr == ui_Devices_Screen)
+                lv_obj_scroll_by_bounded(ui_Devices_Container, 0, scroll_amount, LV_ANIM_ON);
         }
 
         ui_lvgl_unlock();
@@ -191,6 +195,21 @@ static void ui_shuffle_cb(lv_event_t* e)
     }
 }
 
+static void ui_open_devices_cb(void)
+{
+    sp.requestDevices();
+}
+
+static void ui_select_device_cb(int row)
+{
+    sp.selectDeviceRow(row);
+}
+
+static void ui_play_on_tv_cb(void)
+{
+    sp.playOnTv();
+}
+
 static void ui_arc_cb(lv_event_t* e)
 {
     lv_event_code_t code      = lv_event_get_code(e);
@@ -233,7 +252,7 @@ static void user_encoder_loop_task(void* arg)
                 sp.changeVolume(-2);
             }
             else if (act_scr == ui_Playlists_Screen || act_scr == ui_PlayList_Screen ||
-                     act_scr == ui_Queue_Screen)
+                     act_scr == ui_Queue_Screen || act_scr == ui_Devices_Screen)
             {
                 scroll_accumulator += 50;
             }
@@ -248,7 +267,7 @@ static void user_encoder_loop_task(void* arg)
                 sp.changeVolume(2);
             }
             else if (act_scr == ui_Playlists_Screen || act_scr == ui_PlayList_Screen ||
-                     act_scr == ui_Queue_Screen)
+                     act_scr == ui_Queue_Screen || act_scr == ui_Devices_Screen)
             {
                 scroll_accumulator -= 50;
             }
@@ -260,6 +279,7 @@ extern "C" void app_main(void)
 {
     ConsoleCommandsInit();
     espwifi_Init();
+    CastVolume::getInstance().start();
     ESP_LOGI(TAG, "Starting Spotify App\n");
 
     display_init();
@@ -271,6 +291,14 @@ extern "C" void app_main(void)
     lv_obj_remove_event_cb(ui_Playlist_Panel, ui_event_Playlist_Panel);
     lv_obj_del(ui_Playlist_Panel);
     lv_obj_del(ui_Playlist_Item_Panel);
+
+    // add the device chip, Devices screen and Play on TV button to the generated screens
+    static const ui_devices_callbacks_t device_callbacks = {
+        .open_devices  = ui_open_devices_cb,
+        .select_device = ui_select_device_cb,
+        .play_on_tv    = ui_play_on_tv_cb,
+    };
+    ui_devices_init(&device_callbacks);
 
     // adjust all scrollable containers to start at top
     lv_obj_scroll_by(ui_Playlists_Container, 0, -100, LV_ANIM_OFF);
