@@ -1,8 +1,10 @@
 #include <stdio.h>
 #include "wifi.h"
+#include "roam.h"
 #include "esp_event.h" // Event
 #include "nvs_flash.h" // NVS storage
 #include "Param.h"
+#include <stdlib.h>
 #include <string.h>
 #include <string>
 #include "esp_log.h"
@@ -29,6 +31,12 @@ static bool                     s_wifiConnected = false;
 
 #define MAX_SCAN_RECORDS (24)
 #define SCAN_TIMEOUT_MS (12000)
+#define RSSI_SAMPLE_MS (5000)
+#define RSSI_REPORT_STEP (3) ///< dB the signal moves before the status counts as changed
+
+// Retries of the strongest access point before the driver tries the next one, as a mesh node
+// can refuse the first association after the knob was reset without leaving it.
+#define AP_FAILURE_RETRIES (2)
 const static char* TAG               = "WIFI";
 static int         s_reconnect_times = 0;
 
@@ -42,6 +50,8 @@ static std::atomic<bool>     s_resume_wanted{false}; ///< Go back to joining aft
 static std::atomic<bool>     s_ap_missing{false};    ///< With ESPWIFI_FAILED: network not found
 static std::atomic<int64_t>  s_scan_started_ms{0};
 static std::atomic<uint32_t> s_change_count{0};
+static std::atomic<int>      s_rssi{0}; ///< Signal last reported in the status
+static int64_t               s_rssi_sampled_ms = 0;
 static char                  s_target_ssid[ESPWIFI_SSID_LEN];
 static espwifi_network_t     s_networks[ESPWIFI_MAX_NETWORKS];
 static int                   s_network_count = 0;
@@ -90,10 +100,15 @@ static void wifi_event_disconnected_handler(void* arg, esp_event_base_t event_ba
     const wifi_event_sta_disconnected_t* event = (wifi_event_sta_disconnected_t*) event_data;
     s_wifiConnected                            = false;
     ESP_LOGI(TAG, "WIFI_EVENT_STA_DISCONNECTED, reason %d", event->reason);
+    const bool roaming = roam_on_disconnected(event->reason, !s_scan_wanted);
     if (s_scan_wanted)
     {
         // The connection attempt was given up to free the radio for a scan.
         try_start_scan();
+    }
+    else if (roaming)
+    {
+        s_state = ESPWIFI_CONNECTING;
     }
     else if (s_reconnect_times++ < MAX_RECONNECT_TIMES)
     {
@@ -120,6 +135,14 @@ static void wifi_event_scan_done_handler(void* arg, esp_event_base_t event_base,
     {
         count = 0;
     }
+    if (roam_scan_running())
+    {
+        // A scan for the network name only, to choose between its access points.
+        roam_on_scan_done(s_scan_records, count);
+        try_start_scan();
+        return;
+    }
+    roam_on_scan_done(s_scan_records, count);
 
     {
         // Records come strongest first; keep the strongest access point of each named network.
@@ -166,8 +189,10 @@ static void ip_event_got_ip_handler(void* arg, esp_event_base_t event_base, int3
     if (esp_wifi_sta_get_ap_info(&ap) == ESP_OK)
     {
         set_target_ssid((const char*) ap.ssid);
+        s_rssi = ap.rssi;
     }
     s_state = ESPWIFI_CONNECTED;
+    roam_on_connected();
     s_change_count++;
 }
 
@@ -175,6 +200,8 @@ static int initialize_wifi(int argc, char** argv)
 {
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+    // The network comes from the params at every start, and roaming changes the config often.
+    ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
 
     esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, wifi_event_any_handler, NULL);
     esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_STA_DISCONNECTED,
@@ -184,6 +211,8 @@ static int initialize_wifi(int argc, char** argv)
     esp_event_handler_register(WIFI_EVENT, WIFI_EVENT_SCAN_DONE, wifi_event_scan_done_handler,
                                NULL);
     esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, ip_event_got_ip_handler, NULL);
+
+    roam_init();
 
     ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
     ESP_ERROR_CHECK(esp_wifi_start());
@@ -196,9 +225,10 @@ static int initialize_wifi(int argc, char** argv)
 /// Join a network, dropping the current one or any attempt in progress first.
 static void start_connection(const char* ssid, const char* password)
 {
-    wifi_config_t wifi_config   = {};
-    wifi_config.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
-    wifi_config.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
+    wifi_config_t wifi_config         = {};
+    wifi_config.sta.scan_method       = WIFI_ALL_CHANNEL_SCAN;
+    wifi_config.sta.sort_method       = WIFI_CONNECT_AP_BY_SIGNAL;
+    wifi_config.sta.failure_retry_cnt = AP_FAILURE_RETRIES;
     strlcpy((char*) wifi_config.sta.ssid, ssid, sizeof(wifi_config.sta.ssid));
     if (password[0] != 0)
     {
@@ -209,6 +239,7 @@ static void start_connection(const char* ssid, const char* password)
     s_scan_wanted   = false;
     s_resume_wanted = false;
     s_scanning      = false;
+    roam_reset();
     esp_wifi_scan_stop();
     esp_wifi_disconnect();
 
@@ -495,7 +526,11 @@ void espwifi_scan(void)
         s_state           = ESPWIFI_IDLE;
         esp_wifi_disconnect();
     }
-    try_start_scan();
+    if (!roam_scan_running())
+    {
+        // Otherwise the scan starts once the roaming scan is done.
+        try_start_scan();
+    }
     s_change_count++;
 }
 
@@ -534,6 +569,7 @@ void espwifi_get_status(espwifi_status_t* status)
     status->state          = (espwifi_state_t) s_state.load();
     status->wrong_password = s_wrong_password;
     status->scanning       = s_scanning;
+    status->rssi           = s_state == ESPWIFI_CONNECTED ? s_rssi.load() : 0;
     strlcpy(status->ssid, s_target_ssid, sizeof(status->ssid));
 }
 
@@ -547,7 +583,24 @@ uint32_t espwifi_change_count(void)
         resume_connection();
         s_change_count++;
     }
+
+    const int64_t now_ms = esp_timer_get_time() / 1000;
+    if (s_wifiConnected && now_ms - s_rssi_sampled_ms > RSSI_SAMPLE_MS)
+    {
+        s_rssi_sampled_ms = now_ms;
+        const int rssi    = get_wifi_rssi();
+        if (rssi != 0 && abs(rssi - s_rssi) >= RSSI_REPORT_STEP)
+        {
+            s_rssi = rssi;
+            s_change_count++;
+        }
+    }
     return s_change_count;
+}
+
+bool espwifi_screen_scan_running(void)
+{
+    return s_scanning;
 }
 
 bool is_wifi_connected()

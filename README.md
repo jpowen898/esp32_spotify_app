@@ -100,9 +100,25 @@ These are set up with three params, followed by a `reboot`:
 The Settings screen has two entries:
 
 - **Wi-Fi**: lists the networks in range. Tap one and type its password on the on-screen keyboard to join it. The choice is stored in the
-  `wifi_ssid` and `wifi_password` params and used again at the next start.
+  `wifi_ssid` and `wifi_password` params and used again at the next start. The note above the list shows the signal of the access point in
+  use.
 - **Accounts**: lists the Spotify accounts linked to the knob, up to four. Tap an account to switch to it, hold it to remove it, and tap
   `Add account` to link another one.
+
+## Mesh networks and roaming
+
+A mesh network has several access points with one name. The knob joins the strongest one and keeps to a strong one by itself:
+
+- If the strongest access point refuses the first association, as a mesh node can after the knob was reset without leaving it, the knob tries
+  it twice more before falling back to a weaker one.
+- When the signal is weaker than the `roam_rssi` param (default -70 dBm), shortly after joining or later, the knob scans for the network's
+  other access points. If one is at least 10 dB stronger it moves to that one, which interrupts the network for about 4 seconds. Spotify
+  requests and the Cast volume link reconnect by themselves.
+- While the signal stays weak the checks back off from 30 seconds to 15 minutes, so the knob does not scan all the time. The 10 dB margin
+  keeps it from moving back and forth between two access points.
+
+This works without 802.11k/v support in the network. Set `roam_rssi` with `param set -- roam_rssi -75` (the `--` lets the value start with
+`-`), then `reboot`. The `wifi` console command shows what the knob sees and starts a check by hand.
 
 ## Linking an account with a QR code
 
@@ -164,6 +180,12 @@ sta_connect  <ssid> [<pass>] [-n <channel>]
 
 top
   Show task information
+
+wifi  <action> [<bssid>]
+  Show the access point in use and the others of the network, or roam
+      <action>  'status'; 'nodes', the access points of the network seen by the last scan; 'scan' for
+                every network; 'roam' to check now; 'join <bssid>' to move to one access point
+      <bssid>  access point for 'join'
 ```
 
 - Reboot `reboot`. Does a system reset on the ESP32
@@ -219,6 +241,13 @@ I (345990) WIFI: 5 packets transmitted, 5 received, 0% packet loss, time 1137ms
 
 - sta_connect
 - light_sleep
+- Wi-Fi access points and roaming
+  - Access point in use, its signal and the roaming state `wifi status`
+  - Access points of the network found by the last scan, `*` marking the one in use, `wifi nodes`
+  - Scan for every network, as the Wi-Fi screen does, `wifi scan`
+  - Check the signal now and move to a clearly stronger access point `wifi roam`. Each decision is logged in one line starting with `roam:`.
+  - Move to one access point `wifi join <bssid>`, for testing. If it cannot be joined after three attempts the knob goes back to the strongest
+    one.
 - Spotify
   ```
   Spotify command usage:
