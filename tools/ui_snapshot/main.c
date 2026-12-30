@@ -147,6 +147,14 @@ int main(int argc, char** argv)
     snapshot(ui_Now_Playing_Screen, "now_playing_idle");
     ui_devices_set_chip_text("Starting on Living Room TV...");
     snapshot(ui_Now_Playing_Screen, "now_playing_status");
+    // What the Spotify task shows while the AI DJ talks between tracks.
+    lv_label_set_text(ui_Song_Label, "Spotify DJ");
+    lv_label_set_text(ui_Artist_Label, "Talking (muted)");
+    lv_label_set_text(ui_Song_Time_Played_Label, "0:00");
+    lv_label_set_text(ui_Song_Time_Remaining_Label, "0:00");
+    lv_arc_set_value(ui_Now_Playing_Arc, 0);
+    ui_devices_set_chip_text("Living Room TV");
+    snapshot(ui_Now_Playing_Screen, "now_playing_dj");
 
     snapshot(ui_Main_Screen, "main");
 

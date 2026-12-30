@@ -60,6 +60,9 @@ const uint32_t POLL_PERIOD_MS     = 2000;    ///< Playing track poll period whil
 const uint32_t CONFIRM_DELAY_MS   = 1000;    ///< Wait after a guessed change before asking Spotify
 const uint32_t GUESS_GRACE_MS     = 6000;    ///< How long Spotify may still report the old track
 const int      TRACK_END_SLACK_MS = 3000;    ///< Old track this near its end has not moved on yet
+const char*    DJ_CONTEXT_URI     = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq"; ///< The AI DJ
+const char*    DJ_VOICE_URI       = "spotify:dj:voice"; ///< Stands in for the DJ while it talks
+const uint32_t DJ_POLL_PERIOD_MS  = 1000; ///< Poll period while the DJ is muted, to unmute soon
 
 // Typed lookups that tolerate missing or mistyped fields (JSON exceptions are disabled).
 std::string jsonString(const json& obj, const char* key)
@@ -357,7 +360,11 @@ void Spotify::task()
                     }
 
                     json body;
-                    if (action->song_uri == "0")
+                    if (action->context_uri == DJ_CONTEXT_URI)
+                    {
+                        body = {{"context_uri", action->context_uri}};
+                    }
+                    else if (action->song_uri == "0")
                     {
                         body = {{"context_uri", action->context_uri},
                                 {"offset", {{"position", 0}}},
@@ -1543,13 +1550,27 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
         context = jsonString(*ctx, "uri");
     }
 
+    // While the AI DJ talks, Spotify reports the DJ context with no item.
     const json* item = jsonChild(resp, "item");
     if (!item || !item->is_object())
     {
-        ESP_LOGI(TAG, "Nothing to show: %s is playing",
-                 jsonString(resp, "currently_playing_type").c_str());
+        if (context == DJ_CONTEXT_URI && playing)
+        {
+            onDjTalking();
+        }
+        else
+        {
+            ESP_LOGI(TAG, "Nothing to show: %s is playing",
+                     jsonString(resp, "currently_playing_type").c_str());
+        }
         return;
     }
+    if (m_djTalking)
+    {
+        ESP_LOGI(TRACK_TAG, "The DJ stopped talking");
+        m_djTalking = false;
+    }
+    restoreDjVolume();
     TrackInfo track = parseTrack(*item);
     if (track.track_uri.empty())
     {
@@ -1588,7 +1609,7 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
     }
 
     const bool newTrack = track.track_uri != info.currentTrack.track_uri;
-    if (newTrack && info.timestamp_ms != 0)
+    if (newTrack && info.timestamp_ms != 0 && info.currentTrack.duration_ms > 0)
     {
         const int64_t dueEndMs =
             info.timestamp_ms + info.currentTrack.duration_ms - info.progress_ms;
@@ -1656,10 +1677,63 @@ bool Spotify::guessNextTrack(bool bySkip)
     return true;
 }
 
+void Spotify::onDjTalking()
+{
+    m_guessedFromUri.clear();
+    m_confirmDueMs = 0;
+    if (!m_djTalking)
+    {
+        m_djTalking = true;
+        ESP_LOGI(TRACK_TAG, "The DJ is talking");
+        TrackInfo voice;
+        voice.name      = "Spotify DJ";
+        voice.artist    = m_djMuteParam.get() ? "Talking (muted)" : "Talking";
+        voice.track_uri = DJ_VOICE_URI;
+        ui_lvgl_lock(-1);
+        m_currentlyPlayingInfo.currentTrack = std::move(voice);
+        m_currentlyPlayingInfo.progress_ms  = 0;
+        m_currentlyPlayingInfo.timestamp_ms = getCurrentTimestampMs();
+        ui_lvgl_unlock();
+        showTrackArt();
+    }
+
+    if (!m_djMuteParam.get())
+    {
+        restoreDjVolume();
+    }
+    else if (m_djMutedFrom < 0)
+    {
+        const int volume = knobVolume();
+        if (volume > 0 && setKnobVolume(0))
+        {
+            m_djMutedFrom = volume;
+            ESP_LOGI(TRACK_TAG, "Muted the DJ; volume %d comes back with the next track", volume);
+        }
+    }
+}
+
+void Spotify::restoreDjVolume()
+{
+    if (m_djMutedFrom < 0)
+    {
+        return;
+    }
+    if (knobVolume() == 0)
+    {
+        setKnobVolume(m_djMutedFrom);
+        ESP_LOGI(TRACK_TAG, "Restored volume %d after the DJ", m_djMutedFrom);
+    }
+    else
+    {
+        ESP_LOGI(TRACK_TAG, "Volume was changed while the DJ was muted; leaving it");
+    }
+    m_djMutedFrom = -1;
+}
+
 uint32_t Spotify::msUntilPoll()
 {
     const uint64_t now = getCurrentTimestampMs();
-    uint64_t       due = m_lastPollMs + POLL_PERIOD_MS;
+    uint64_t       due = m_lastPollMs + (m_djMutedFrom >= 0 ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS);
     if (m_confirmDueMs != 0)
     {
         due = std::min(due, m_confirmDueMs);
@@ -1681,14 +1755,16 @@ void Spotify::onPollDue()
         m_currentlyPlayingInfo.getRemaining_ms() <= 0)
     {
         m_endHandledUri = uri;
-        if (!guessNextTrack(false))
+        // In a DJ session the DJ may talk next, so a guessed track would only flicker past.
+        if (m_currentlyPlayingInfo.context_uri == DJ_CONTEXT_URI || !guessNextTrack(false))
         {
             // Nothing to guess (repeat, or an unknown queue): just ask a moment after the end.
             m_confirmDueMs = now + CONFIRM_DELAY_MS;
         }
         return;
     }
-    if (m_confirmDueMs != 0 && now < m_confirmDueMs && now < m_lastPollMs + POLL_PERIOD_MS)
+    const uint32_t period = m_djMutedFrom >= 0 ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS;
+    if (m_confirmDueMs != 0 && now < m_confirmDueMs && now < m_lastPollMs + period)
     {
         return; // woken early by an action; not due yet
     }
@@ -1836,6 +1912,8 @@ void Spotify::loadAccount()
     m_guessedFromUri.clear();
     m_endHandledUri.clear();
     m_confirmDueMs = 0;
+    m_djTalking    = false;
+    restoreDjVolume();
 
     m_userInfo             = UserInfo{};
     m_playbackState        = PlaybackState{};
@@ -1922,7 +2000,7 @@ const char* SPOTIFY_USAGE_STRING = "Spotify command usage:\n"
                                    "'shuffle', 'update', 'getQueue', 'refreshToken', 'userInfo', "
                                    "'getPlaylists', 'repeat', 'devices', 'tv', 'transfer', "
                                    "'users', 'user', 'removeUser', 'link', 'linkStop', "
-                                   "'getAlbumArt', 'getNextAlbumArt', 'guess'\n"
+                                   "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute'\n"
                                    "    arg: device name or ID for 'transfer', account number "
                                    "for 'user' and 'removeUser'\n";
 static struct
@@ -1949,7 +2027,7 @@ void spotify_cmd_init()
                  "action: 'play', 'pause', 'next', 'previous', 'status', 'shuffle', 'update', "
                  "'getQueue', 'refreshToken', 'userInfo', 'getPlaylists', 'repeat', 'devices', "
                  "'tv', 'transfer', 'users', 'user', 'removeUser', 'link', 'linkStop', "
-                 "'getAlbumArt', 'getNextAlbumArt', 'guess'");
+                 "'getAlbumArt', 'getNextAlbumArt', 'guess', 'dj', 'djMute'");
     s_spotify_cmd_args.device =
         arg_str0(NULL, NULL, "<arg>",
                  "device name or ID for 'transfer', account number for 'user' and 'removeUser'");
@@ -2079,6 +2157,15 @@ int spotify_cmd(int argc, char** argv)
     else if (strcmp(action, "getNextAlbumArt") == 0)
     {
         sp.getNextAlbumArt();
+    }
+    else if (strcmp(action, "dj") == 0)
+    {
+        sp.play("", DJ_CONTEXT_URI);
+    }
+    else if (strcmp(action, "djMute") == 0)
+    {
+        sp.m_djMuteParam.set(!sp.m_djMuteParam.get());
+        printf("Muting the DJ's voice: %s\n", sp.m_djMuteParam.get() ? "on" : "off");
     }
     else if (strcmp(action, "guess") == 0)
     {

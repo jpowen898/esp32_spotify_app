@@ -63,6 +63,7 @@ idf.py build
 | `tv_name`                                                | Spotify device name of the TV; empty picks the first TV                  |
 | `tv_ip`                                                  | TV Cast address, used to wake it and open its Spotify app                |
 | `volume_ip`                                              | Cast receiver whose volume the knob steps while the TV plays             |
+| `dj_mute`                                                | Turn the knob volume to 0 while the Spotify AI DJ talks between tracks   |
 
 ## UI
 

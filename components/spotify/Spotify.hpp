@@ -516,6 +516,10 @@ private:
     uint64_t          m_lastPollMs   = 0; ///< When the playing track was last asked for
     uint64_t          m_confirmDueMs = 0; ///< When to ask again after a guess; 0 when none
 
+    params::Param<bool> m_djMuteParam = {"dj_mute", true}; ///< Silence the AI DJ's voice
+    bool                m_djTalking   = false;             ///< The DJ is talking between tracks
+    int                 m_djMutedFrom = -1; ///< Knob volume before the DJ was muted, or -1
+
     std::atomic<bool> m_volumeCmdInProgress{false};
     std::atomic<int>  m_desiredVolume{-1};
     uint64_t          m_lastVolumeChangeTimeMs = 0;
@@ -657,6 +661,12 @@ private:
      * @return true if the knob moved on; Spotify is asked to confirm shortly after
      */
     bool guessNextTrack(bool bySkip);
+
+    /// Show the AI DJ as playing while it talks between tracks, muting it if dj_mute is set.
+    void onDjTalking();
+
+    /// Put back the volume the DJ mute took away, unless the knob has moved it since.
+    void restoreDjVolume();
 
     /// How long the task may wait for an action before the playing track is due to be polled.
     uint32_t msUntilPoll();
