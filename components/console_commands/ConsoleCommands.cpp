@@ -9,6 +9,7 @@
 #include "ConsoleCommands.h"
 #include "esp_heap_caps.h"
 #include "esp_heap_trace.h"
+#include "esp_rom_sys.h"
 #include "esp_system.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -66,11 +67,24 @@ int           heapCmd(int argc, char** argv)
            (unsigned int) internal.total_free_bytes, (unsigned int) internal.minimum_free_bytes,
            (unsigned int) internal.largest_free_block,
            (unsigned int) internal.total_allocated_bytes, (unsigned int) internal.allocated_blocks);
+    if (argc > 1 && strcmp(argv[1], "regions") == 0)
+    {
+        // The region as large as CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL is the pool kept for
+        // allocations that cannot use PSRAM. Small allocations fill the other regions by design.
+        heap_caps_print_heap_info(MALLOC_CAP_INTERNAL);
+    }
     return 0;
+}
+
+/// Reports an allocation that no heap could serve. The ROM printf needs neither heap nor locks.
+static void logFailedAllocation(size_t size, uint32_t caps, const char* function_name)
+{
+    esp_rom_printf("Allocation failed: %u bytes, caps 0x%x, in %s, task %s\n", (unsigned) size,
+                   (unsigned) caps, function_name, pcTaskGetName(NULL));
 }
 esp_console_cmd_t heap_cmd = {
     .command        = "heap",
-    .help           = "Show heap information",
+    .help           = "Show heap information; 'heap regions' adds each internal region",
     .hint           = NULL,
     .func           = heapCmd,
     .argtable       = NULL,
@@ -234,6 +248,7 @@ void ConsoleCommandsInit()
 {
 #ifdef CONFIG_CONSOLE_COMMANDS_HEAP
     initial_heap = esp_get_free_heap_size();
+    heap_caps_register_failed_alloc_callback(logFailedAllocation);
 #endif // CONFIG_CONSOLE_COMMANDS_HEAP
 
     // init console

@@ -57,13 +57,16 @@ tools/console.py --wait 30                   # watch the log
 | `spotify link`, `spotify linkStop`            | Serve the account link page (prints its address); stop  |
 | `cast status\|up\|down`                       | Cast volume link state; step one detent                 |
 | `heap`, `top`, `ping <host>`                  | Memory, tasks, network                                  |
+| `heap regions`                                | Memory, with each internal heap region listed           |
 
 `spotify <action>` runs the action with verbose logging, which prints the raw Web API JSON.
 
 ## After a flash
 
 - The boot log reaches `STA_GOT_IP` with no `abort()`, `Guru Meditation` or reboot loop.
-- `heap` shows internal heap separately: watch its minimum after exercising network features.
+- `heap regions` lists the internal heap regions. The one as large as
+  `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL` is the pool for allocations that cannot use PSRAM: watch
+  its `min_free` after exercising network features. The other regions run full by design.
 - Wi-Fi credentials, Spotify tokens and other secrets are the user's to enter. Set only
   non-secret params yourself.
 - Say which behaviours were exercised on the device and which were not.
