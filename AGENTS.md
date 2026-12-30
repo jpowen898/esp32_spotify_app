@@ -11,7 +11,8 @@ encoder ring) that remote-controls Spotify through the Spotify Web API.
 - `main/main.cpp`: startup, the UI update task, the encoder task, and the wiring between UI
   callbacks and `Spotify`.
 - `components/spotify`: the `Spotify` singleton. One task drains an action queue and makes every
-  blocking Web API call; `SpotifyClient` and `HttpClient` do HTTPS and token refresh.
+  blocking Web API call; `SpotifyClient` and `HttpClient` do HTTPS and token refresh. Each
+  `HttpClient` keeps one connection open between requests to the same host.
   `SpotifyClient` also holds the linked accounts (four param slots, one active), and
   `SpotifyLinkServer` is the web server a phone visits to link another one.
 - `components/cast`: Google Cast v2 sender. `CastClient` is the protocol with no ESP dependencies,
