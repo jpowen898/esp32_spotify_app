@@ -83,6 +83,8 @@ user1_refresh = **************************************************
 - A song title or artist list too long for the screen scrolls. Every artist of the track is listed.
 - The Wi-Fi icon at the top opens the Wi-Fi settings.
 - Touch or drag the ring at the edge of the screen to seek. Touches inside the ring, or in the gap at the bottom between its ends, do not seek.
+- The Shuffle button turns green with a sparkle while Spotify's Smart Shuffle is on. Smart Shuffle can only be switched on in the Spotify app: the
+  Spotify Web API reports it but cannot set it. Tapping the button while it is on turns shuffle off.
 
 # Devices, Play on TV and Cast volume
 
@@ -93,7 +95,7 @@ user1_refresh = **************************************************
   example the soundbar the TV plays through) over a connection that stays open, so the volume follows the knob without lag. On any other device the
   knob changes the Spotify volume.
 - **Volume overlay**: changing the volume with the knob shows the level on the Now Playing screen for 5 seconds. While it shows, the arc around
-  the screen is a volume slider instead of the track position: drag it to set the volume, or tap the level to close the overlay early.
+  the screen is a volume slider instead of the track position: drag it to set the volume, or tap the level to close the overlay early. A dragged level lands on the same steps as the knob.
 
 These are set up with three params, followed by a `reboot`:
 

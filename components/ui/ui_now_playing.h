@@ -4,7 +4,8 @@
  *
  * Restyles the generated Now Playing screen so its text and controls stay readable over any album
  * cover: the art is shown dimmed and shaded over its lower part, text is white, and buttons have
- * dark backings. A song title or artist list too long for the screen scrolls. A tap on the Wi-Fi icon
+ * dark backings. A song title or artist list too long for the screen scrolls. A sparkle and a green
+ * Shuffle button mark Smart Shuffle. A tap on the Wi-Fi icon
  * opens the Wi-Fi settings, and only touches on the ring at the screen edge reach the seek arc.
  * Plain LVGL with no knowledge of Spotify. Call with the LVGL lock held, except where noted.
  */
@@ -33,6 +34,9 @@ extern "C"
 
     /** Show the cover prepared last, if any. Call with the LVGL lock held. */
     void ui_now_playing_show_prepared_art(void);
+
+    /** Mark the Shuffle button as Smart Shuffle, with a sparkle and a green icon, or clear that. */
+    void ui_now_playing_set_smart_shuffle(bool on);
 
     /** Show the plain background instead of a cover. */
     void ui_now_playing_hide_art(void);

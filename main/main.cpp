@@ -149,6 +149,7 @@ static void ui_update_task(void* arg)
         {
             lv_obj_clear_state(ui_Shuffle_Btn, LV_STATE_CHECKED);
         }
+        ui_now_playing_set_smart_shuffle(sp.getPlaybackState().smart_shuffle);
 
         if (std::string(lv_label_get_text(ui_Song_Label)) !=
             sp.getCurrentlyPlayingInfo().currentTrack.name)

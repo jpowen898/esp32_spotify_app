@@ -1022,6 +1022,7 @@ bool Spotify::fetchPlaybackState()
 
     m_playbackState.is_playing    = jsonBool(*resp, "is_playing");
     m_playbackState.shuffle_state = jsonBool(*resp, "shuffle_state");
+    m_playbackState.smart_shuffle = jsonBool(*resp, "smart_shuffle");
     if (resp->contains("repeat_state"))
     {
         m_playbackState.repeat_state = jsonString(*resp, "repeat_state");
@@ -2676,8 +2677,8 @@ std::string Spotify::PlaybackState::toString()
     return "Playback State - Playing: " + std::to_string(is_playing) +
            ", Volume: " + std::to_string(volume_percent) + "%" +
            ", Supports_Volume: " + std::to_string(supports_volume) +
-           ", Shuffle: " + std::to_string(shuffle_state) + ", Repeat: " + repeat_state +
-           ", Device: " + device_name;
+           ", Shuffle: " + std::to_string(shuffle_state) + (smart_shuffle ? " (smart)" : "") +
+           ", Repeat: " + repeat_state + ", Device: " + device_name;
 }
 void Spotify::printStatusString()
 {

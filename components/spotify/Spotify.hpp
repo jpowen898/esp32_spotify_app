@@ -138,9 +138,10 @@ public:
      */
     struct PlaybackState
     {
-        bool        is_playing;      ///< Whether playback is currently active
-        bool        shuffle_state;   ///< Whether shuffle mode is enabled
-        std::string repeat_state;    ///< Repeat mode ("off", "context", "track")
+        bool        is_playing;    ///< Whether playback is currently active
+        bool        shuffle_state; ///< Whether shuffle mode is enabled
+        bool        smart_shuffle; ///< Whether Smart Shuffle is on; only the Spotify app can set it
+        std::string repeat_state;  ///< Repeat mode ("off", "context", "track")
         int         volume_percent;  ///< Current volume level (0-100)
         bool        supports_volume; ///< Whether the device supports volume control
         std::string device_name;     ///< Name of the active playback device
