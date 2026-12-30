@@ -63,6 +63,8 @@ const int      TRACK_END_SLACK_MS = 3000;    ///< Old track this near its end ha
 const char*    DJ_CONTEXT_URI     = "spotify:playlist:37i9dQZF1EYkqdzj48dyYq"; ///< The AI DJ
 const char*    DJ_VOICE_URI       = "spotify:dj:voice"; ///< Stands in for the DJ while it talks
 const uint32_t DJ_POLL_PERIOD_MS  = 1000; ///< Poll period while the DJ is muted, to unmute soon
+const int      END_WAKE_SLACK_MS  = 20;   ///< Remaining time this small counts as the track end
+const int      END_QUIET_MS       = 1000; ///< No regular poll this near the end, to keep it on time
 
 // Typed lookups that tolerate missing or mistyped fields (JSON exceptions are disabled).
 std::string jsonString(const json& obj, const char* key)
@@ -354,6 +356,8 @@ void Spotify::task()
             {
                 case SpotifyActionType::Play:
                 {
+                    m_guessedFromUri.clear(); // Spotify's next answer is the track asked for
+                    m_confirmDueMs = 0;
                     if (action->context_uri == "spotify:collection:liked")
                     {
                         action->context_uri = "spotify:user:" + m_userInfo.user_id + ":collection";
@@ -420,6 +424,8 @@ void Spotify::task()
 
                 case SpotifyActionType::Previous:
                 {
+                    m_guessedFromUri.clear();
+                    m_confirmDueMs = 0;
                     m_spotifyClient.post("me/player/previous", "", true);
                     updateCurrentlyPlaying();
                 }
@@ -483,7 +489,8 @@ void Spotify::task()
 
                 case SpotifyActionType::UpdateCurrentlyPlaying:
                 {
-                    auto resp = m_spotifyClient.get("me/player/currently-playing");
+                    auto resp =
+                        m_spotifyClient.get("me/player/currently-playing?additional_types=episode");
                     if (resp)
                     {
                         if (const json* error = jsonChild(*resp, "error"))
@@ -498,9 +505,14 @@ void Spotify::task()
                         else
                         {
                             ESP_LOGI(TAG, "No track is currently playing");
+                            dropGuess();
                         }
                     }
-                    else if (m_spotifyClient.lastStatusCode() != 204)
+                    else if (m_spotifyClient.lastStatusCode() == 204)
+                    {
+                        dropGuess();
+                    }
+                    else
                     {
                         ESP_LOGE(TAG, "Failed to get currently playing track");
                     }
@@ -525,8 +537,7 @@ void Spotify::task()
 
                             for (auto& item : (*resp)["queue"])
                             {
-                                if (item.contains("name") && item.contains("artists") &&
-                                    item["artists"].is_array() && !item["artists"].empty() &&
+                                if (item.is_object() && item.contains("name") &&
                                     item.contains("uri"))
                                 {
                                     // Remove bulky fields
@@ -859,6 +870,7 @@ void Spotify::task()
 
                     const std::string url   = m_currentlyPlayingInfo.currentTrack.art_url;
                     AlbumArt&         shown = m_currentlyPlayingInfo.album_art;
+                    m_artPendingUrl.clear();
                     if (url.empty())
                     {
                         ESP_LOGW(TAG, "No album art URL available for current track");
@@ -875,6 +887,10 @@ void Spotify::task()
                         shown        = std::move(*albumArt);
                         displayCurrentAlbumArt();
                         getNextAlbumArt();
+                    }
+                    else
+                    {
+                        m_artFailedUrl = url;
                     }
 
                     setLogLevel(previous_level);
@@ -925,7 +941,7 @@ void Spotify::task()
 }
 bool Spotify::fetchPlaybackState()
 {
-    auto resp = m_spotifyClient.get("me/player");
+    auto resp = m_spotifyClient.get("me/player?additional_types=episode");
     if (!resp)
     {
         if (m_spotifyClient.lastStatusCode() == 204)
@@ -938,6 +954,7 @@ bool Spotify::fetchPlaybackState()
             m_playbackState.device_id.clear();
             m_playbackState.device_type.clear();
             endDjTalk();
+            dropGuess();
             onDeviceStateUpdated();
             return true;
         }
@@ -1543,9 +1560,9 @@ void Spotify::showTrackArt()
     lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
     ui_lvgl_unlock();
     shown.clear();
-    if (!url.empty())
+    if (!url.empty() && url != m_artPendingUrl && url != m_artFailedUrl && getCurrentAlbumArt())
     {
-        getCurrentAlbumArt();
+        m_artPendingUrl = url;
     }
 }
 
@@ -1570,6 +1587,7 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
             return;
         }
         endDjTalk();
+        dropGuess();
         ESP_LOGI(TAG, "Nothing to show: %s is playing",
                  jsonString(resp, "currently_playing_type").c_str());
         return;
@@ -1638,6 +1656,7 @@ void Spotify::applyCurrentlyPlaying(const json& resp)
 
     if (newTrack)
     {
+        m_artFailedUrl.clear();
         requestQueue();
     }
     showTrackArt();
@@ -1667,6 +1686,7 @@ bool Spotify::guessNextTrack(bool bySkip)
     track.art_url     = next.album_art_url;
 
     const uint64_t now = getCurrentTimestampMs();
+    m_trackBeforeGuess = info.currentTrack;
     m_guessedFromUri   = info.currentTrack.track_uri;
     m_guessedAtMs      = now;
     m_guessedBySkip    = bySkip;
@@ -1828,6 +1848,31 @@ bool Spotify::putSpotifyVolume(int percent, const std::string& device_id)
     return true;
 }
 
+void Spotify::dropGuess()
+{
+    if (m_guessedFromUri.empty())
+    {
+        return;
+    }
+    ESP_LOGI(TRACK_TAG, "Spotify reports nothing playing; dropped the guessed '%s'",
+             m_currentlyPlayingInfo.currentTrack.name.c_str());
+    m_guessedFromUri.clear();
+    m_confirmDueMs = 0;
+    ui_lvgl_lock(-1);
+    m_currentlyPlayingInfo.currentTrack = m_trackBeforeGuess;
+    m_currentlyPlayingInfo.progress_ms  = m_trackBeforeGuess.duration_ms;
+    m_currentlyPlayingInfo.timestamp_ms = getCurrentTimestampMs();
+    ui_lvgl_unlock();
+    showTrackArt();
+}
+
+bool Spotify::trackEndPending()
+{
+    const TrackInfo& track = m_currentlyPlayingInfo.currentTrack;
+    return m_confirmDueMs == 0 && isPlaying() && track.duration_ms > 0 &&
+           !track.track_uri.empty() && track.track_uri != m_endHandledUri;
+}
+
 uint32_t Spotify::msUntilPoll()
 {
     const uint64_t now   = getCurrentTimestampMs();
@@ -1837,29 +1882,38 @@ uint32_t Spotify::msUntilPoll()
     {
         due = std::min(due, m_confirmDueMs);
     }
-    else if (isPlaying() && m_currentlyPlayingInfo.currentTrack.duration_ms > 0 &&
-             m_currentlyPlayingInfo.currentTrack.track_uri != m_endHandledUri)
+    else if (trackEndPending())
     {
-        due = std::min(due, now + std::max(0, m_currentlyPlayingInfo.getRemaining_ms()));
+        // A regular poll just before the end would hold the end up, so wait for the end instead.
+        const uint64_t endDue = now + std::max(0, m_currentlyPlayingInfo.getRemaining_ms());
+        if (due + END_QUIET_MS > endDue)
+        {
+            due = endDue;
+        }
     }
     return due > now ? static_cast<uint32_t>(due - now) : 0;
 }
 
 void Spotify::onPollDue()
 {
-    const uint64_t     now = getCurrentTimestampMs();
-    const std::string& uri = m_currentlyPlayingInfo.currentTrack.track_uri;
-    if (m_confirmDueMs == 0 && isPlaying() && !uri.empty() && uri != m_endHandledUri &&
-        m_currentlyPlayingInfo.currentTrack.duration_ms > 0 &&
-        m_currentlyPlayingInfo.getRemaining_ms() <= 0)
+    const uint64_t now = getCurrentTimestampMs();
+    if (trackEndPending())
     {
-        m_endHandledUri = uri;
-        if (!guessNextTrack(false))
+        const int remaining = m_currentlyPlayingInfo.getRemaining_ms();
+        if (remaining <= END_WAKE_SLACK_MS)
         {
-            // Nothing to guess (repeat, or an unknown queue): just ask a moment after the end.
-            m_confirmDueMs = now + CONFIRM_DELAY_MS;
+            m_endHandledUri = m_currentlyPlayingInfo.currentTrack.track_uri;
+            if (!guessNextTrack(false))
+            {
+                // Nothing to guess (repeat, the DJ, an unknown queue): ask a moment after the end.
+                m_confirmDueMs = now + CONFIRM_DELAY_MS;
+            }
+            return;
         }
-        return;
+        if (remaining < END_QUIET_MS)
+        {
+            return; // woken just before the end; the next wait runs to it
+        }
     }
     const uint32_t period = m_djTalking && m_djMutedFrom >= 0 ? DJ_POLL_PERIOD_MS : POLL_PERIOD_MS;
     if (m_confirmDueMs != 0 && now < m_confirmDueMs && now < m_lastPollMs + period)

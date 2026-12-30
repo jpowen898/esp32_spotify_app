@@ -515,6 +515,9 @@ private:
     std::string       m_endHandledUri;    ///< Track whose expected end has already been acted on
     uint64_t          m_lastPollMs   = 0; ///< When the playing track was last asked for
     uint64_t          m_confirmDueMs = 0; ///< When to ask again after a guess; 0 when none
+    TrackInfo         m_trackBeforeGuess; ///< Shown again if a guess is dropped unconfirmed
+    std::string       m_artPendingUrl;    ///< Album art queued for download
+    std::string       m_artFailedUrl;     ///< Album art that failed; not retried for this track
     bool m_queueStale = false;            ///< Songs were queued; refresh the queue at the next poll
 
     params::Param<bool> m_djMuteParam = {"dj_mute", true}; ///< Silence the AI DJ's voice
@@ -683,6 +686,12 @@ private:
 
     /// Set a Spotify device's volume now, from the Spotify task. Returns true on success.
     bool putSpotifyVolume(int percent, const std::string& device_id);
+
+    /// Forget a guessed track change that Spotify will not confirm, showing the track before it.
+    void dropGuess();
+
+    /// Whether the playing track's expected end is still to be acted on.
+    bool trackEndPending();
 
     /// How long the task may wait for an action before the playing track is due to be polled.
     uint32_t msUntilPoll();
