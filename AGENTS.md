@@ -96,9 +96,11 @@ Say what was verified and what was not. Format changed C and C++ files with `cla
 - Keep credentials, tokens and home network details out of commits, logs and docs.
 - While the Add account screen is open the knob serves plain HTTP on port 80, and anyone on the
   network can link a Spotify account to it.
-- Internal RAM is the scarce resource: task stacks, Wi-Fi and DMA buffers cannot live in PSRAM.
-  After adding a task or a screen, check on the device that `heap` still reports an internal
-  minimum of 20 KB or more with Wi-Fi up and the Add account screen open.
+- Internal RAM is the scarce resource: task stacks, FreeRTOS objects and DMA buffers cannot live
+  in PSRAM, and small allocations fill the rest of it by design. Those that cannot move draw on
+  the pool that `CONFIG_SPIRAM_MALLOC_RESERVE_INTERNAL` sets aside. After adding a task or a
+  screen, run `heap regions` on the device with Wi-Fi up, music playing and the Add account
+  screen open: the region of that size must keep a `min_free` of 15 KB or more.
 
 ## Skills
 
