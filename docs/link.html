@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="referrer" content="no-referrer" />
+    <title>Spotify Knob</title>
+    <style>
+      body {
+        font-family: sans-serif;
+        background: #121212;
+        color: #eee;
+        text-align: center;
+        padding: 3em 1em;
+      }
+      a {
+        color: #1dda63;
+      }
+    </style>
+  </head>
+  <body>
+    <h2 id="title">Linking your Spotify account</h2>
+    <p id="detail">Sending you back to the knob.</p>
+    <script>
+      // Spotify sends the phone here after its consent page, because it only redirects to HTTPS
+      // addresses and the knob serves plain HTTP on the home network. The knob put its own
+      // address in front of the "_" in "state"; this page hands the result on to it.
+
+      // Returns the knob address that the query string should be passed on to, or null.
+      function knobCallbackUrl(search) {
+        const params = new URLSearchParams(search);
+        const address = (params.get("state") || "").split("_")[0];
+        const octets = address.split(".").map(Number);
+        const isAddress =
+          /^\d{1,3}(\.\d{1,3}){3}$/.test(address) &&
+          octets.every((o) => o <= 255);
+        // Only home network ranges, so this page cannot be used to send a code anywhere else.
+        const isPrivate =
+          octets[0] === 10 ||
+          (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+          (octets[0] === 192 && octets[1] === 168);
+        if (
+          !isAddress ||
+          !isPrivate ||
+          !(params.has("code") || params.has("error"))
+        ) {
+          return null;
+        }
+        return "http://" + address + "/callback" + search;
+      }
+
+      const target = knobCallbackUrl(location.search);
+      if (target) {
+        document.getElementById("detail").innerHTML =
+          'If nothing happens, <a id="continue">continue to the knob</a>. ' +
+          "Your phone must be on the same Wi-Fi as the knob.";
+        document.getElementById("continue").href = target;
+        location.replace(target);
+      } else {
+        document.getElementById("title").textContent = "Nothing to link";
+        document.getElementById("detail").textContent =
+          "This page finishes linking a Spotify account to a knob. " +
+          "Start from the QR code on the knob's Accounts screen.";
+      }
+    </script>
+  </body>
+</html>
