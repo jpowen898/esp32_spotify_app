@@ -1,12 +1,13 @@
 /**
  * @file ui_now_playing.c
- * @brief Readability styling of the Now Playing screen, layered on the SquareLine screen
+ * @brief Look and touch behaviour of the Now Playing screen, layered on the SquareLine screen
  *
  * The album art fills the whole screen, so every label and button sits on an unknown picture.
- * Two black layers are children of the art image, which makes them appear and disappear with
- * it: a light dim over the whole cover, and a shade that fades in above the song title and stays
- * dark over the title, the transport buttons and the times below it. Text is white and every
- * control has a dark backing of its own, so it also reads on the parts of a cover left light.
+ * Each cover is copied once, when it arrives, into a screen-sized buffer: scaled to fill the
+ * screen, dimmed a little all over, and shaded darker from just above the song title down over
+ * the title, the transport buttons and the times. The screen then draws that copy unscaled, which
+ * costs no more per frame than a plain image. Text is white and every control has a dark backing
+ * of its own, so it also reads on the parts of a cover left light.
  */
 
 #include "ui_now_playing.h"
@@ -29,62 +30,77 @@
 #define COLOR_TITLE 0xFFFFFF
 #define COLOR_DETAIL 0xD8D8D8 ///< Artist and times: one step down from the title
 
-static lv_draw_mask_fade_param_t s_fade;
-static int16_t                   s_fade_id = LV_MASK_ID_INV;
+static lv_color_t*  s_art_pixels; ///< SCREEN_SIZE squared, in PSRAM on the device
+static lv_img_dsc_t s_art;
+static uint8_t      s_row_keep[SCREEN_SIZE]; ///< Share of each art row left after dim and shade
 
-/// Fades the shade in from transparent at its top edge.
-static void shade_draw(lv_event_t* e)
+static void build_row_keep(void)
 {
-    lv_obj_t* shade = lv_event_get_target(e);
-    switch (lv_event_get_code(e))
+    for (int y = 0; y < SCREEN_SIZE; y++)
     {
-        case LV_EVENT_COVER_CHECK:
-            lv_event_set_cover_res(e, LV_COVER_RES_MASKED);
-            break;
-        case LV_EVENT_DRAW_MAIN_BEGIN:
-        {
-            lv_area_t coords;
-            lv_obj_get_coords(shade, &coords);
-            lv_draw_mask_fade_init(&s_fade, &coords, LV_OPA_TRANSP, coords.y1, LV_OPA_COVER,
-                                   coords.y1 + SHADE_FADE_HEIGHT);
-            s_fade_id = lv_draw_mask_add(&s_fade, NULL);
-            break;
-        }
-        case LV_EVENT_DRAW_POST_END:
-            if (s_fade_id != LV_MASK_ID_INV)
-            {
-                lv_draw_mask_free_param(&s_fade);
-                lv_draw_mask_remove_id(s_fade_id);
-                s_fade_id = LV_MASK_ID_INV;
-            }
-            break;
-        default:
-            break;
+        const int from_top = y - SCREEN_SIZE / 2 - SHADE_TOP;
+        const int shade    = from_top <= 0 ? 0
+                             : from_top >= SHADE_FADE_HEIGHT
+                                 ? SHADE_OPA
+                                 : SHADE_OPA * from_top / SHADE_FADE_HEIGHT;
+        s_row_keep[y]      = (255 - DIM_OPA) * (255 - shade) / 255;
     }
 }
 
-/// Adds a black layer over the art whose top edge is top px from the screen centre.
-static lv_obj_t* add_art_layer(lv_coord_t top, lv_opa_t opa)
+/// Scales the cover to fill the screen, cropping the longer side, with bilinear filtering, and
+/// darkens each row by s_row_keep. Positions are in 1/256 px of the cover.
+static void bake_art(const lv_color_t* src, int w, int h)
 {
-    const lv_coord_t height = SCREEN_SIZE / 2 - top;
-    lv_obj_t*        layer  = lv_obj_create(ui_Album_Art_Image);
-    lv_obj_remove_style_all(layer);
-    lv_obj_set_size(layer, SCREEN_SIZE, height);
-    lv_obj_align(layer, LV_ALIGN_CENTER, 0, top + height / 2);
-    lv_obj_clear_flag(layer, LV_OBJ_FLAG_CLICKABLE | LV_OBJ_FLAG_SCROLLABLE);
-    lv_obj_set_style_bg_color(layer, lv_color_black(), LV_PART_MAIN | LV_STATE_DEFAULT);
-    lv_obj_set_style_bg_opa(layer, opa, LV_PART_MAIN | LV_STATE_DEFAULT);
-    return layer;
+    const int32_t step = LV_MIN(w, h) * 256 / SCREEN_SIZE;
+    const int32_t x0   = (w * 256 - step * SCREEN_SIZE) / 2 + step / 2 - 128;
+    const int32_t y0   = (h * 256 - step * SCREEN_SIZE) / 2 + step / 2 - 128;
+    lv_color_t*   dst  = s_art_pixels;
+    for (int y = 0; y < SCREEN_SIZE; y++)
+    {
+        const int32_t     sy   = LV_CLAMP(0, y0 + y * step, (h - 1) * 256);
+        const lv_color_t* row0 = src + (sy >> 8) * w;
+        const lv_color_t* row1 = (sy >> 8) + 1 < h ? row0 + w : row0;
+        const uint8_t     fy   = sy & 0xFF;
+        const uint8_t     keep = s_row_keep[y];
+        for (int x = 0; x < SCREEN_SIZE; x++)
+        {
+            const int32_t    sx     = LV_CLAMP(0, x0 + x * step, (w - 1) * 256);
+            const int        x1     = sx >> 8;
+            const int        x2     = x1 + 1 < w ? x1 + 1 : x1;
+            const uint8_t    fx     = sx & 0xFF;
+            const lv_color_t top    = lv_color_mix(row0[x2], row0[x1], fx);
+            const lv_color_t bottom = lv_color_mix(row1[x2], row1[x1], fx);
+            *dst++ = lv_color_mix(lv_color_mix(bottom, top, fy), lv_color_black(), keep);
+        }
+    }
 }
 
-/// Dim and shade over the art. The art image is centred but smaller than the screen and changes
-/// size with each cover, so the layers are centred on it and allowed to overflow it.
-static void build_art_layers(void)
+void ui_now_playing_show_art(const lv_img_dsc_t* cover)
 {
-    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
-    add_art_layer(-SCREEN_SIZE / 2, DIM_OPA);
-    lv_obj_t* shade = add_art_layer(SHADE_TOP, SHADE_OPA);
-    lv_obj_add_event_cb(shade, shade_draw, LV_EVENT_ALL, NULL);
+    if (s_art_pixels == NULL)
+        s_art_pixels = lv_mem_alloc(SCREEN_SIZE * SCREEN_SIZE * sizeof(lv_color_t));
+    if (s_art_pixels == NULL || cover->header.cf != LV_IMG_CF_TRUE_COLOR || cover->header.w == 0 ||
+        cover->header.h == 0)
+    {
+        ui_now_playing_hide_art();
+        return;
+    }
+
+    bake_art((const lv_color_t*) cover->data, cover->header.w, cover->header.h);
+    s_art.header.cf = LV_IMG_CF_TRUE_COLOR;
+    s_art.header.w  = SCREEN_SIZE;
+    s_art.header.h  = SCREEN_SIZE;
+    s_art.data_size = SCREEN_SIZE * SCREEN_SIZE * sizeof(lv_color_t);
+    s_art.data      = (const uint8_t*) s_art_pixels;
+    lv_img_set_src(ui_Album_Art_Image, &s_art);
+    lv_img_set_zoom(ui_Album_Art_Image, LV_IMG_ZOOM_NONE);
+    lv_obj_invalidate(ui_Album_Art_Image); // same source, new pixels
+    lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+}
+
+void ui_now_playing_hide_art(void)
+{
+    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
 }
 
 static void style_text(lv_obj_t* label, uint32_t color, const lv_font_t* font)
@@ -168,8 +184,8 @@ static void make_arc_ring_only(void)
 void ui_now_playing_init(void)
 {
     // Hidden until a cover arrives, so the screen starts with the same look it has without art.
-    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
-    build_art_layers();
+    ui_now_playing_hide_art();
+    build_row_keep();
 
     style_text(ui_Song_Label, COLOR_TITLE, NULL);
     style_text(ui_Artist_Label, COLOR_DETAIL, &lv_font_montserrat_14);

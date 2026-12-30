@@ -3,8 +3,8 @@
  * @brief Look and touch behaviour of the Now Playing screen
  *
  * Restyles the generated Now Playing screen so its text and controls stay readable over any album
- * cover: a shade over the lower part of the art, white text, and dark backings behind the
- * buttons. A song title or artist list too long for the screen scrolls. A tap on the Wi-Fi icon
+ * cover: the art is shown dimmed and shaded over its lower part, text is white, and buttons have
+ * dark backings. A song title or artist list too long for the screen scrolls. A tap on the Wi-Fi icon
  * opens the Wi-Fi settings, and only touches on the ring at the screen edge reach the seek arc.
  * Plain LVGL with no knowledge of Spotify. Call with the LVGL lock held.
  */
@@ -21,6 +21,15 @@ extern "C"
 
     /** Restyle the Now Playing screen. Call once, after ui_init(), ui_devices_init() and ui_wifi_init(). */
     void ui_now_playing_init(void);
+
+    /**
+     * Show an album cover (LV_IMG_CF_TRUE_COLOR) behind the screen, scaled to fill it and shaded.
+     * The pixels are copied, so the cover may be freed afterwards.
+     */
+    void ui_now_playing_show_art(const lv_img_dsc_t* cover);
+
+    /** Show the plain background instead of a cover. */
+    void ui_now_playing_hide_art(void);
 
 #ifdef __cplusplus
 }

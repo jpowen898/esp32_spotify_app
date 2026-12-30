@@ -12,6 +12,7 @@
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "ui_devices.h"
+#include "ui_now_playing.h"
 #include <ui.h>
 #include "esp_jpeg_dec.h"
 #include "png.h"
@@ -863,14 +864,8 @@ void Spotify::task()
                                 album_image.data_size =
                                     m_currentlyPlayingInfo.album_art.data->size();
 
-                                // Calculate and set zoom to fit in 360x360 area
-                                float zoom = 256.0f * std::min(360.0f / (float) decoded_w,
-                                                               360.0f / (float) decoded_h);
-
                                 ui_lvgl_lock(-1);
-                                lv_img_set_src(ui_Album_Art_Image, &album_image);
-                                lv_img_set_zoom(ui_Album_Art_Image, static_cast<uint16_t>(zoom));
-                                lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+                                ui_now_playing_show_art(&album_image);
                                 ui_lvgl_unlock();
                             }
                             else
@@ -1553,18 +1548,13 @@ void Spotify::displayCurrentAlbumArt()
     album_image.data      = (const uint8_t*) m_currentlyPlayingInfo.album_art.data->data();
     album_image.data_size = m_currentlyPlayingInfo.album_art.data->size();
 
-    // Calculate and set zoom to fit in 360x360 area
-    float zoom = 256.0f * std::min(360.0f / (float) m_currentlyPlayingInfo.album_art.width,
-                                   360.0f / (float) m_currentlyPlayingInfo.album_art.height);
-
+    const int64_t start_us = esp_timer_get_time();
     ui_lvgl_lock(-1);
-    lv_img_set_src(ui_Album_Art_Image, &album_image);
-    lv_img_set_zoom(ui_Album_Art_Image, static_cast<uint16_t>(zoom));
-    lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+    ui_now_playing_show_art(&album_image);
     ui_lvgl_unlock();
 
-    ESP_LOGI(TAG, "Displayed album art: %dx%d, zoom=%.1f", m_currentlyPlayingInfo.album_art.width,
-             m_currentlyPlayingInfo.album_art.height, zoom / 256.0f);
+    ESP_LOGI(TAG, "Displayed album art: %dx%d in %lld ms", m_currentlyPlayingInfo.album_art.width,
+             m_currentlyPlayingInfo.album_art.height, (esp_timer_get_time() - start_us) / 1000);
 }
 
 void Spotify::switchToNextAlbumArt()

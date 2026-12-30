@@ -86,9 +86,7 @@ static void show_album_art(cover_t cover)
     art.header.h  = ART_SIZE;
     art.data_size = sizeof(pixels);
     art.data      = (const uint8_t*) pixels;
-    lv_img_set_src(ui_Album_Art_Image, &art);
-    lv_img_set_zoom(ui_Album_Art_Image, 256 * RES / ART_SIZE);
-    lv_obj_clear_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+    ui_now_playing_show_art(&art);
 }
 
 /// Show a screen, let layouts and animations settle, and write it to <out_dir>/<name>.ppm.
@@ -189,7 +187,7 @@ int main(int argc, char** argv)
     ui_volume_show(42);
     snapshot(ui_Now_Playing_Screen, "now_playing_art_busy_volume");
     ui_volume_hide();
-    lv_obj_add_flag(ui_Album_Art_Image, LV_OBJ_FLAG_HIDDEN);
+    ui_now_playing_hide_art();
     ui_devices_set_chip_text("No active device");
     snapshot(ui_Now_Playing_Screen, "now_playing_idle");
     ui_devices_set_chip_text("Starting on Living Room TV...");
