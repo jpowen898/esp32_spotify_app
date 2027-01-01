@@ -149,7 +149,9 @@ The knob holds up to four Spotify accounts.
 - **Switch**: tap an account.
 - **Remove**: hold an account.
 - **Add**: tap `Add account`, then scan the QR code with a phone that is on the same Wi-Fi. Approve
-  the knob on Spotify's page and the knob switches to the new account.
+  the knob on Spotify's page and the knob switches to the new account. An account other than
+  the one that owns your Spotify app has to be on the app's user list first; see
+  [linking someone else's account](../README.md#link-someone-elses-account).
 
 While the QR code is on screen, anyone on your Wi-Fi can link an account to the knob. Leave the
 screen when you are done.
@@ -172,4 +174,4 @@ screen when you are done.
 | A longer buzz when you turn the ring              | The device that is playing has no volume control in Spotify.                                                                                          |
 | Play on TV does not find the TV                   | Check the `tv_ip` and `tv_name` settings and that the TV is on the same network.                                                                      |
 | The QR code page says the redirect does not match | The address in the `auth_redirect` setting is not in your Spotify app's Redirect URIs. See [linking an account](../README.md#link-a-spotify-account). |
-| The knob says the account is not on the user list | While your Spotify app is in development mode, add the account to the app's user list in the Spotify developer dashboard.                             |
+| The knob says the account is not on the user list | Add the account to your Spotify app's user list. See [linking someone else's account](../README.md#link-someone-elses-account).                       |
