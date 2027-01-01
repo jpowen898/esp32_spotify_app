@@ -32,8 +32,9 @@ The [user guide](docs/user-guide.md) shows each screen and how to use it.
 
 - A [WaveShare ESP32-S3-Knob-Touch-LCD-1.8](https://www.waveshare.com/wiki/ESP32-S3-Knob-Touch-LCD-1.8).
 - A Spotify Premium account. The Web API only controls playback for Premium accounts.
-- A Spotify app of your own in the [Spotify developer dashboard](https://developer.spotify.com/dashboard),
-  for its client ID and client secret.
+- A free Spotify developer account with a Spotify app of your own. The firmware comes with no
+  Spotify credentials: every knob signs in through an app its owner registers. See
+  [Create your Spotify app](#create-your-spotify-app).
 - A 2.4 GHz Wi-Fi network.
 - [ESP-IDF](https://docs.espressif.com/projects/esp-idf/en/stable/esp32s3/get-started/index.html)
   5.5.x to build the firmware.
@@ -73,17 +74,27 @@ reboot
 When the connection works, the log shows `WIFI_EVENT_STA_CONNECTED` and then `STA_GOT_IP` with the
 address the knob was given.
 
-### Link a Spotify account
+### Create your Spotify app
+
+The knob talks to Spotify as an app that you register yourself, under your own Spotify developer
+account. There is no shared app to use instead: Spotify only lets approved businesses offer one
+app to everyone. Registering is free and takes a few minutes.
 
 Spotify sends a phone back to an HTTPS address after it approves an account, so the phone comes
 back by way of a small static page, [`docs/link.html`](docs/link.html), which passes the result on
-to the knob. This is set up once:
+to the knob. The app needs that page's address, so host the page first:
 
 1. Host `docs/link.html` on any HTTPS site. GitHub Pages of your fork works and is free: serve the
    `docs/` folder, and the page is at `https://<user>.github.io/<repo>/link.html`.
-2. In the [Spotify developer dashboard](https://developer.spotify.com/dashboard), create an app
-   and add that address to its Redirect URIs.
-3. Store the app's credentials and the address on the knob from the console, then reboot:
+2. Sign in to the [Spotify developer dashboard](https://developer.spotify.com/dashboard) with your
+   Spotify account and accept the developer terms. That makes it a developer account.
+3. Choose `Create app`. Give it any name and description, enter the address from step 1 as its
+   Redirect URI, and tick `Web API`.
+4. Open the app's settings and note its client ID and client secret. Keep the secret private.
+
+### Link a Spotify account
+
+1. Store the app's credentials and the page's address on the knob from the console, then reboot:
 
    ```
    param set client_id <your_client_id>
@@ -92,11 +103,24 @@ to the knob. This is set up once:
    reboot
    ```
 
-4. On the knob, open `Settings`, `Accounts`, `Add account`, and scan the QR code with a phone on
+2. On the knob, open `Settings`, `Accounts`, `Add account`, and scan the QR code with a phone on
    the same Wi-Fi. Approve the knob on Spotify's page and the knob switches to that account.
 
-While a Spotify app is in development mode, each account also has to be added to the app's user
-list in the dashboard before it can be linked.
+### Link someone else's account
+
+A Spotify app you register stays in development mode, which only serves the accounts on its user
+list. The account that owns the app is always on it. Before anyone else, a housemate for example,
+can link their account:
+
+1. In the dashboard, open your app and go to `User Management`.
+2. Add their name and the email address of their Spotify account. Spotify limits how many
+   accounts an app in development mode may list.
+3. Have them scan the knob's QR code.
+
+An account that is not on the list gets through Spotify's sign-in page, and then the knob says
+"This account is not on your Spotify app's user list". Spotify lifts the list only for apps of
+approved businesses; see its
+[quota modes](https://developer.spotify.com/documentation/web-api/concepts/quota-modes).
 
 ## Settings
 
