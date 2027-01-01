@@ -53,9 +53,11 @@ public:
         return instance;
     }
 
-    static constexpr int MAX_USERS      = 4;  ///< Account slots: user1 .. user4
-    static constexpr int LINK_FAILED    = -1; ///< Spotify did not accept the authorization code
-    static constexpr int LINK_NO_ROOM   = -2; ///< Every account slot is in use
+    static constexpr int MAX_USERS    = 4;  ///< Account slots: user1 .. user4
+    static constexpr int LINK_FAILED  = -1; ///< Spotify did not accept the authorization code
+    static constexpr int LINK_NO_ROOM = -2; ///< Every account slot is in use
+    static constexpr int LINK_NOT_ALLOWED =
+        -3; ///< The account is not on the Spotify app's user list
     static constexpr int MAX_NAME_BYTES = 60;
 
     /// A linked Spotify account as it is shown to the user
@@ -109,7 +111,7 @@ public:
     /**
      * @brief Trade an authorization code for tokens and store the account they belong to.
      * An account that is already linked keeps its slot.
-     * @return The account's slot, or LINK_FAILED or LINK_NO_ROOM
+     * @return The account's slot, or LINK_FAILED, LINK_NO_ROOM or LINK_NOT_ALLOWED
      */
     int linkUser(const std::string& code);
 

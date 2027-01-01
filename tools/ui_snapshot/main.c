@@ -589,6 +589,9 @@ int main(int argc, char** argv)
     ui_accounts_set_link("http://192.168.100.200/",
                          "Could not link the account.\nScan to try again.");
     snapshot(ui_Account_Link_Screen, "account_link_failed");
+    ui_accounts_set_link("http://192.168.100.200/",
+                         "This account is not on your\nSpotify app's user list.");
+    snapshot(ui_Account_Link_Screen, "account_link_not_allowed");
     ui_accounts_ask_remove(2, "Sam With A Long Display Name");
     snapshot(ui_Account_Remove_Screen, "account_remove");
     return failures == 0 ? 0 : 1;

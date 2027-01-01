@@ -2635,6 +2635,11 @@ void Spotify::finishLink(const std::string& code)
         setLinkStatus(url, "No room for another account.\nRemove one first.");
         return;
     }
+    if (slot == SpotifyClient::LINK_NOT_ALLOWED)
+    {
+        setLinkStatus(url, "This account is not on your\nSpotify app's user list.");
+        return;
+    }
     if (slot < 0)
     {
         setLinkStatus(url, "Could not link the account.\nScan to try again.");

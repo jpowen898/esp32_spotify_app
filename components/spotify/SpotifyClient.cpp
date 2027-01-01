@@ -175,8 +175,11 @@ int SpotifyClient::linkUser(const std::string& code)
     const std::string id = me ? stringField(*me, "id") : "";
     if (id.empty())
     {
-        ESP_LOGE(TAG, "Could not read the profile of the new account");
-        return LINK_FAILED;
+        // A Spotify app in development mode serves only the accounts on its user list.
+        const bool notAllowed = httpClient.lastStatusCode() == HttpStatus_Forbidden;
+        ESP_LOGE(TAG, "Could not read the profile of the new account (HTTP %d)",
+                 httpClient.lastStatusCode());
+        return notAllowed ? LINK_NOT_ALLOWED : LINK_FAILED;
     }
     const std::string displayName = stringField(*me, "display_name");
 
