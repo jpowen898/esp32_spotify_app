@@ -172,4 +172,4 @@ screen when you are done.
 | A longer buzz when you turn the ring              | The device that is playing has no volume control in Spotify.                                                                                          |
 | Play on TV does not find the TV                   | Check the `tv_ip` and `tv_name` settings and that the TV is on the same network.                                                                      |
 | The QR code page says the redirect does not match | The address in the `auth_redirect` setting is not in your Spotify app's Redirect URIs. See [linking an account](../README.md#link-a-spotify-account). |
-| The account cannot be linked                      | While your Spotify app is in development mode, add the account to the app's user list in the Spotify developer dashboard.                             |
+| The knob says the account is not on the user list | While your Spotify app is in development mode, add the account to the app's user list in the Spotify developer dashboard.                             |
